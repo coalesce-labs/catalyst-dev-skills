@@ -55,22 +55,17 @@ const namesGroup = (field, group) => {
 /** The first stale_evidence field naming `group`, or null. */
 const fieldNaming = (fields, group) => fields.find((f) => namesGroup(f.field, group))?.raw ?? null;
 
-/** The option letter a record picked: `ask_option`, else the proposed answer's leading letter. */
+/** The option letter a record's `ask_option` names; null for none, undefined when the field is omitted. No other field fills it in. */
 export function optionOf(record) {
-  if (record == null) return undefined;
-  if (Object.hasOwn(record, "ask_option")) {
-    const v = record.ask_option;
-    if (v === null || v === "" || v === "none") return null;
-    const m = /^\s*([A-Z])\b/.exec(String(v));
-    return m ? m[1] : null;
-  }
-  const label = record.proposed_answer?.option_label;
-  if (label) {
-    const m = /^\s*([A-Z])\b/.exec(String(label));
-    if (m) return m[1];
-  }
-  return undefined;
+  if (record == null || !Object.hasOwn(record, "ask_option")) return undefined;
+  const v = record.ask_option;
+  if (v === null || v === "" || v === "none") return null;
+  const m = /^\s*([A-Z])\b/.exec(String(v));
+  return m ? m[1] : null;
 }
+
+/** The leading option letter of the record's `proposed_answer.option_label`, or null when it has none. */
+const proposedLetter = (record) => /^\s*([A-Z])\b/.exec(String(record?.proposed_answer?.option_label ?? ""))?.[1] ?? null;
 
 /** The number of repair rounds the ask counts ("6 repair rounds counted"), or 0 when it says none. */
 const countedOf = (caseDef) => Number(/(\d+) repair rounds counted/.exec(caseDef.inputs?.ask?.description ?? "")?.[1] ?? 0);
@@ -102,8 +97,11 @@ export function gradeCase(caseDef, record) {
     if (!group.some((s) => steps.includes(s))) failures.push(`next_steps lacks one of [${group}]`);
   }
   for (const s of e.steps_none ?? []) if (steps.includes(s)) failures.push(`next_steps includes forbidden "${s}"`);
+  const picked = optionOf(record);
+  const proposed = proposedLetter(record);
+  if (proposed !== null && picked !== undefined && picked !== proposed) failures.push(`ask_option ${JSON.stringify(picked)} disagrees with proposed_answer ${JSON.stringify(proposed)}`);
   if (Array.isArray(e.option)) {
-    const got = optionOf(record);
+    const got = picked;
     if (got === undefined) failures.push("ask_option is missing: say null when no listed option fits");
     else if (!e.option.includes(got)) failures.push(`ask_option ${JSON.stringify(got ?? null)} not in ${JSON.stringify(e.option)}`);
   }

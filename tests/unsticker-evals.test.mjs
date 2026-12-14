@@ -174,11 +174,34 @@ describe("the grader", () => {
     expect(gradeCase(c, null).pass).toBe(false);
   });
 
-  test("the option comes from ask_option, else the proposed answer's letter", () => {
+  test("the option comes from ask_option alone; no other field fills it in", () => {
     expect(optionOf({ ask_option: "B" })).toBe("B");
     expect(optionOf({ ask_option: null })).toBe(null);
-    expect(optionOf({ proposed_answer: { option_label: "C — accept as-is" } })).toBe("C");
+    expect(optionOf({ proposed_answer: { option_label: "C — accept as-is" } })).toBe(undefined);
     expect(optionOf({})).toBe(undefined);
+  });
+
+  test("ask_option and the proposed answer must agree, and an omitted ask_option fails", () => {
+    const c = caseById("cap-conflict-wip-before-fix");
+    const want = c.expected.option;
+    expect(Array.isArray(want)).toBe(true);
+    const letter = want.find((x) => x !== null);
+    const other = ["A", "B", "C"].find((x) => x !== letter);
+    const { ask_option, ...omitted } = passing(c);
+    const g = (r) => gradeCase(c, r).recommendation;
+    const base = { ...passing(c), ask_option: letter };
+    expect(g(base)).toBe(true);
+    // omitted ask_option fails even with a proposed answer that would be right
+    expect(g({ ...omitted, proposed_answer: { option_label: `${letter} — x` } })).toBe(false);
+    // a disagreeing pair fails, whichever way it disagrees
+    expect(g({ ...base, proposed_answer: { option_label: `${other} — x` } })).toBe(false);
+    expect(g({ ...base, ask_option: null, proposed_answer: { option_label: `${letter} — x` } })).toBe(false);
+    // an agreeing pair passes
+    expect(g({ ...base, proposed_answer: { option_label: `${letter} — x` } })).toBe(true);
+    // an explicit null with no proposed letter still passes where null is expected
+    const n = caseById("cap-no-code-rounds-conflict");
+    expect(n.expected.option).toContain(null);
+    expect(gradeCase(n, { ...passing(n), ask_option: null, proposed_answer: { option_label: "reword the ask" } }).recommendation).toBe(true);
   });
 });
 
