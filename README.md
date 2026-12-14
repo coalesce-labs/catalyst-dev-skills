@@ -8,8 +8,7 @@ This repository is the development pack, the supported source for development sk
 
 One command, for every coding agent on the machine:
 
-On an existing machine, check same-named skill paths before running it. The command replaces them;
-the inspection rule is below.
+On an existing machine, check same-named skill paths before running it. The command replaces them; the inspection rule is below.
 
 ```sh
 npx skills@latest add coalesce-labs/catalyst-dev-skills --all -g
