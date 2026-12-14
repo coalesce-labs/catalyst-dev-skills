@@ -16,7 +16,8 @@
 // of calls and failures, and the cost), so a quoted score can be traced to what produced it.
 // A call whose model command fails (the command reports is_error, exits non-zero or cannot start)
 // writes no record and prints `error <case-id>: <message>`; a record an earlier run left in <out>
-// for that case is removed. The run exits 0 when every call worked, 1 when some failed and 3 when
+// for that case is removed. A run starts by clearing every case's record and reply, and the old run.json,
+// from <out>, so a --cases run into a used directory leaves the other cases as missing records. The run exits 0 when every call worked, 1 when some failed and 3 when
 // all did, so a model that never answered cannot be read as a score of zero.
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -150,6 +151,9 @@ async function main(argv) {
     return 2;
   }
   mkdirSync(out, { recursive: true });
+  // One run's records and nothing older: clear every case's record and raw reply, selected or not, and the old run.json.
+  for (const c of evals.cases) for (const f of [`${c.id}.json`, `${c.id}.raw.json`]) rmSync(join(out, f), { force: true });
+  rmSync(join(out, "run.json"), { force: true });
   const systemFile = join(out, "system-prompt.md");
   writeFileSync(systemFile, `You are running the \`unsticker\` skill. Its files follow.\n\n${skillText(skillDir)}`);
 

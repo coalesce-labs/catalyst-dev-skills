@@ -9,7 +9,7 @@
 // expectation passes, and each kind of wrong answer fails.
 
 import { describe, test, expect } from "bun:test";
-import { readFileSync, writeFileSync, mkdtempSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -202,6 +202,19 @@ describe("the grader", () => {
     const n = caseById("cap-no-code-rounds-conflict");
     expect(n.expected.option).toContain(null);
     expect(gradeCase(n, { ...passing(n), ask_option: null, proposed_answer: { option_label: "reword the ask" } }).recommendation).toBe(true);
+  });
+});
+
+describe("grade.mjs refuses bad arguments before grading", () => {
+  const gradeCli = fileURLToPath(new URL("../skills/unsticker/evals/grade.mjs", import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), "unsticker-args-"));
+  const grade = (...args) => spawnSync("node", [gradeCli, ...args], { encoding: "utf8" });
+
+  test("a flag with no value, a bad --bar, a missing directory or a flag where the directory goes exits 2", () => {
+    for (const args of [[dir, "--bar"], [dir, "--bar", "abc"], [dir, "--bar", "2"], [dir, "--bar", "--json"], [dir, "--evals"], [dir, "--evals", join(dir, "no-such.json")], [join(dir, "no-such-dir")], ["--json", dir]]) {
+      expect({ args, status: grade(...args).status }).toEqual({ args, status: 2 });
+    }
+    expect(grade(dir, "--bar", "0.5").status).toBe(1);
   });
 });
 
@@ -520,6 +533,27 @@ describe("the runner refuses to report a score for a failed model call", () => {
       expect({ cases, extra, status: r.status }).toEqual({ cases, extra, status: 2 });
       expect(existsSync(join(out, "run.json"))).toBe(false);
     }
+  });
+
+  test("a --cases run into a used directory grades only the cases it ran", () => {
+    const dir = tmp();
+    const out = join(dir, "out");
+    mkdirSync(out);
+    for (const c of evals.cases) {
+      writeFileSync(join(out, `${c.id}.json`), JSON.stringify(passing(c)));
+      writeFileSync(join(out, `${c.id}.raw.json`), "{}");
+    }
+    writeFileSync(join(out, "run.json"), JSON.stringify({ cases: 21, errors: 0 }));
+    const id = "cap-subject-merged";
+    const wrong = stub(dir, "wrong.mjs", reading(`console.log(JSON.stringify({result:${JSON.stringify(JSON.stringify({ schema: "ask-triage/v1", classification: "human", next_steps: ["human-step"] }))},total_cost_usd:0}));`));
+    expect(run(out, id, `node ${wrong}`).status).toBe(0);
+    expect(readJson(join(out, "run.json"))).toMatchObject({ cases: 1, errors: 0 });
+    const gradeCli = fileURLToPath(new URL("../skills/unsticker/evals/grade.mjs", import.meta.url));
+    const g = spawnSync("node", [gradeCli, out, "--json"], { encoding: "utf8" });
+    expect(g.status).not.toBe(0);
+    const graded = JSON.parse(g.stdout);
+    for (const r of graded.results.filter((x) => x.id !== id)) expect({ id: r.id, failures: r.failures }).toEqual({ id: r.id, failures: ["no record"] });
+    expect(graded.results.filter((x) => x.pass)).toEqual([]);
   });
 
   test("a run writes run.json", () => {

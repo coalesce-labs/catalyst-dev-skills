@@ -195,13 +195,25 @@ function main(argv) {
     console.log("usage: node grade.mjs <records-dir> [--evals <file>] [--bar 0.9] [--json]");
     return args.includes("--help") ? 0 : 2;
   }
+  const usage = (msg) => {
+    console.log(`${msg}\nusage: node grade.mjs <records-dir> [--evals <file>] [--bar 0.9] [--json]`);
+    return 2;
+  };
+  for (const flag of ["--evals", "--bar"]) {
+    const i = args.indexOf(flag);
+    if (i >= 0 && (args[i + 1] === undefined || args[i + 1].startsWith("--"))) return usage(`${flag} needs a value`);
+  }
   const opt = (name, dflt) => {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : dflt;
   };
   const dir = args[0];
-  const evals = loadEvals(opt("--evals", join(here, "evals.json")));
+  if (dir.startsWith("--") || !existsSync(dir)) return usage(`records directory not found: ${dir}`);
   const bar = Number(opt("--bar", "0.9"));
+  if (!(bar >= 0 && bar <= 1)) return usage("--bar must be a number from 0 to 1");
+  const evalsFile = opt("--evals", join(here, "evals.json"));
+  if (!existsSync(evalsFile)) return usage(`evals file not found: ${evalsFile}`);
+  const evals = loadEvals(evalsFile);
   const g = gradeAll(evals, dir);
   if (args.includes("--json")) {
     console.log(JSON.stringify(g, null, 2));
