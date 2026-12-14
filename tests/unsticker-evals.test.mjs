@@ -416,6 +416,33 @@ describe("the grader reads the scenarios as written", () => {
     expect(gradeCase(c, omitted).recommendation).toBe(false);
   });
 
+  test("a scalar expected option means the same as a one-element list", () => {
+    const c = caseById("recording-needed-agent-records");
+    expect(c.expected.option).toBe(null);
+    expect(gradeCase(c, passing(c)).recommendation).toBe(true);
+    expect(gradeCase(c, { ...passing(c), ask_option: "A" }).recommendation).toBe(false);
+    const { ask_option, ...omitted } = passing(c);
+    expect(gradeCase(c, omitted).recommendation).toBe(false);
+  });
+
+  test("the conflict case needs the main merge before validate; cases whose text does not order their steps do not", () => {
+    const c = caseById("cap-no-code-rounds-conflict");
+    expect(c.expected.steps_ordered).toBe(true);
+    const ok = passing(c);
+    expect(ok.next_steps).toEqual(["merge-main", "rerun-validate"]);
+    const g = (steps) => gradeCase(c, { ...ok, next_steps: steps });
+    expect(g(["merge-main", "rerun-validate"]).recommendation).toBe(true);
+    expect(g(["wait", "merge-main", "release-lever", "rerun-validate"]).recommendation).toBe(true);
+    expect(g(["rerun-validate", "merge-main"]).recommendation).toBe(false);
+    expect(g(["rerun-validate", "merge-main"]).failures.join("\n")).toContain("before");
+    expect(g(["rerun-validate", "merge-main", "rerun-validate"]).recommendation).toBe(false);
+    // The accept-and-review case lists two steps its text does not order: either order passes.
+    const r = caseById("cap-fixed-defect-accept-review");
+    expect(r.expected.steps_ordered).toBeUndefined();
+    expect(gradeCase(r, { ...passing(r), next_steps: ["review-at-head", "accept"] }).recommendation).toBe(true);
+    expect(gradeCase(r, { ...passing(r), next_steps: ["accept", "review-at-head"] }).recommendation).toBe(true);
+  });
+
   test("the recording case fails a record that sends it to a person", () => {
     const c = caseById("recording-needed-agent-records");
     expect(c.expected.reaches_human).toBe(false);

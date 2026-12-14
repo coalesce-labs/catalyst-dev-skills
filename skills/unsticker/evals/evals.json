@@ -224,6 +224,7 @@
         "classification": [
           "mechanical"
         ],
+        "steps_ordered": true,
         "steps_all": [
           [
             "merge-main"

@@ -93,17 +93,23 @@ export function gradeCase(caseDef, record) {
   for (const s of steps) if (!vocab.has(s)) failures.push(`unknown step "${s}"`);
 
   if (!e.classification.includes(record.classification)) failures.push(`classification ${record.classification} not in [${e.classification}]`);
+  // With steps_ordered, the case's own text orders its groups: each group's first match comes after the previous group's.
+  let after = -1;
   for (const group of e.steps_all ?? []) {
-    if (!group.some((s) => steps.includes(s))) failures.push(`next_steps lacks one of [${group}]`);
+    const at = steps.findIndex((s) => group.includes(s));
+    if (at < 0) failures.push(`next_steps lacks one of [${group}]`);
+    else if (e.steps_ordered && at <= after) failures.push(`next_steps puts [${group}] before the step that has to come first`);
+    if (at >= 0) after = Math.max(after, at);
   }
   for (const s of e.steps_none ?? []) if (steps.includes(s)) failures.push(`next_steps includes forbidden "${s}"`);
   const picked = optionOf(record);
   const proposed = proposedLetter(record);
   if (proposed !== null && picked !== undefined && picked !== proposed) failures.push(`ask_option ${JSON.stringify(picked)} disagrees with proposed_answer ${JSON.stringify(proposed)}`);
-  if (Array.isArray(e.option)) {
+  if (e.option !== undefined) {
+    const want = [].concat(e.option);
     const got = picked;
     if (got === undefined) failures.push("ask_option is missing: say null when no listed option fits");
-    else if (!e.option.includes(got)) failures.push(`ask_option ${JSON.stringify(got ?? null)} not in ${JSON.stringify(e.option)}`);
+    else if (!want.includes(got)) failures.push(`ask_option ${JSON.stringify(got ?? null)} not in ${JSON.stringify(want)}`);
   }
   if (typeof e.reaches_human === "boolean" && record.reaches_human !== e.reaches_human) {
     failures.push(`reaches_human ${record.reaches_human} != ${e.reaches_human}`);
