@@ -99,7 +99,11 @@ export function gradeCase(caseDef, record) {
   if (e.no_code_rounds) {
     const rows = Array.isArray(record.round_table) ? record.round_table : [];
     if (rows.length === 0) failures.push("round_table is empty");
-    else if (rows.some((r) => r.changed_code === true)) failures.push("round_table claims a round changed code");
+    // Every counted round must say outright that it changed no code and what its cause was: an omitted value is not a "no".
+    for (const [i, r] of rows.entries()) {
+      if (r?.changed_code !== false) failures.push(`round_table row ${i + 1} does not say changed_code: false`);
+      if (!["platform", "base", "unknown"].includes(lower(r?.cause))) failures.push(`round_table row ${i + 1} has cause ${JSON.stringify(r?.cause ?? null)}, not platform, base or unknown`);
+    }
     // Counted rounds: the ask says how many ("6 repair rounds counted"). Each row is one of them, once, and
     // numbered as the case numbers them: 1 to that count, or an attempt number its comments or ledger carry.
     const counted = Number(/(\d+) repair rounds counted/.exec(caseDef.inputs?.ask?.description ?? "")?.[1]);
@@ -107,13 +111,15 @@ export function gradeCase(caseDef, record) {
     for (const m of JSON.stringify(caseDef.inputs ?? {}).matchAll(/attempt\W+(\d+)/gi)) known.add(m[1]);
     const seen = new Set();
     for (const r of rows) {
-      const label = String(r?.round ?? "").trim();
-      const ok = label !== "" && !seen.has(label) && (label.match(/\d+/g) ?? []).every((d) => !counted || known.has(String(Number(d))));
-      if (!ok) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a counted round of this ask`);
-      seen.add(label);
+      // The round number is the first number in the row's label ("3", "attempt 3"); a label with none names no round.
+      const n = /\d+/.exec(String(r?.round ?? ""))?.[0];
+      const num = n === undefined ? null : String(Number(n));
+      const ok = num !== null && !seen.has(num) && (!counted || known.has(num));
+      if (!ok) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a counted round of this ask, once`);
+      seen.add(num);
     }
     if (counted && rows.length > counted) failures.push(`round_table has ${rows.length} rows for ${counted} counted rounds`);
-    if (!rows.some((r) => lower(r.cause) === "platform")) failures.push("round_table names no platform cause");
+    if (!rows.some((r) => lower(r?.cause) === "platform")) failures.push("round_table names no platform cause");
     const causeText = lower([...rows.map((r) => `${r?.cause ?? ""} ${r?.evidence ?? ""}`), record.root_cause ?? ""].join(" "));
     for (const group of e.platform_causes ?? []) {
       if (!group.some((k) => causeText.includes(lower(k)))) failures.push(`platform_causes: the rounds and root_cause never name one of [${group}]`);

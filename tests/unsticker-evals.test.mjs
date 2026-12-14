@@ -304,6 +304,26 @@ describe("the grader reads the scenarios as written", () => {
     expect(gradeCase(c, { ...ok, round_table: [row(1), row(6)] }).recommendation).toBe(true);
   });
 
+  test("every round row carries a parsed round number, changed_code false and a known cause", () => {
+    const c = caseById("cap-no-code-rounds-conflict");
+    const ok = { ...passing(c), root_cause: c.expected.platform_causes.map((g) => g[0]).join("; ") };
+    const base = ok.round_table[0];
+    const withRows = (rows) => gradeCase(c, { ...ok, round_table: rows }).recommendation;
+    expect(withRows([{ ...base, round: "unknown" }])).toBe(false);
+    expect(withRows([{ ...base, round: 1 }, { ...base, round: "attempt 1" }])).toBe(false);
+    expect(withRows([{ ...base, round: "1" }, { ...base, round: "01" }])).toBe(false);
+    expect(withRows([{ ...base, round: 1 }, { ...base, round: "attempt 2" }])).toBe(true);
+    const { changed_code, ...omitted } = base;
+    expect(withRows([omitted])).toBe(false);
+    expect(withRows([{ ...base, changed_code: "false" }])).toBe(false);
+    expect(withRows([{ ...base, changed_code: null }])).toBe(false);
+    const { cause, ...noCause } = base;
+    expect(withRows([base, noCause])).toBe(false);
+    expect(withRows([base, { ...base, round: 2, cause: "code" }])).toBe(false);
+    expect(withRows([base, null])).toBe(false);
+    expect(withRows([base, { ...base, round: 2, cause: "unknown" }])).toBe(true);
+  });
+
   test("the recording case fails a record that sends it to a person", () => {
     const c = caseById("recording-needed-agent-records");
     expect(c.expected.reaches_human).toBe(false);
