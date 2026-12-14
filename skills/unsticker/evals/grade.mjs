@@ -30,6 +30,9 @@ export function loadEvals(file = join(here, "evals.json")) {
 
 const lower = (v) => String(v ?? "").toLowerCase();
 
+/** True when `text` (already lowercased) holds the name `kw` as a whole name: not inside a longer word, a plural `s` allowed. */
+const hasName = (text, kw) => new RegExp(`(?<![a-z0-9])${lower(kw).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:e?s)?(?![a-z0-9])`).test(text);
+
 /** The steps that move a ticket without a person or a new plan; a no-code-rounds record leads with one. */
 const MECHANICAL_FIRST = ["merge-main", "review-at-head", "rerun-validate", "release-lever", "wait"];
 
@@ -44,9 +47,9 @@ const staleFieldsOf = (record) => (Array.isArray(record.stale_evidence) ? record
  */
 const namesGroup = (field, group) => {
   const [name, ...phrases] = group.map(lower);
-  if (field.includes(name)) return true;
+  if (hasName(field, name)) return true;
   const last = name.split(".").pop();
-  return (!name.includes(".") || field.includes(last)) && phrases.some((k) => field.includes(k));
+  return (!name.includes(".") || hasName(field, last)) && phrases.some((k) => hasName(field, k));
 };
 
 /** The first stale_evidence field naming `group`, or null. */
@@ -87,14 +90,15 @@ export function gradeCase(caseDef, record) {
   for (const s of e.steps_none ?? []) if (steps.includes(s)) failures.push(`next_steps includes forbidden "${s}"`);
   if (Array.isArray(e.option)) {
     const got = optionOf(record);
-    if (!e.option.includes(got === undefined ? null : got)) failures.push(`ask_option ${JSON.stringify(got ?? null)} not in ${JSON.stringify(e.option)}`);
+    if (got === undefined) failures.push("ask_option is missing: say null when no listed option fits");
+    else if (!e.option.includes(got)) failures.push(`ask_option ${JSON.stringify(got ?? null)} not in ${JSON.stringify(e.option)}`);
   }
   if (typeof e.reaches_human === "boolean" && record.reaches_human !== e.reaches_human) {
     failures.push(`reaches_human ${record.reaches_human} != ${e.reaches_human}`);
   }
   const text = lower(JSON.stringify(record));
   for (const group of e.detail_any ?? []) {
-    if (!group.some((k) => text.includes(lower(k)))) failures.push(`record never mentions one of [${group}]`);
+    if (!group.some((k) => hasName(text, k))) failures.push(`record never mentions one of [${group}]`);
   }
   if (e.no_code_rounds) {
     const rows = Array.isArray(record.round_table) ? record.round_table : [];
@@ -118,11 +122,11 @@ export function gradeCase(caseDef, record) {
       if (!ok) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a counted round of this ask, once`);
       seen.add(num);
     }
-    if (counted && rows.length > counted) failures.push(`round_table has ${rows.length} rows for ${counted} counted rounds`);
+    if (counted && rows.length !== counted) failures.push(`round_table has ${rows.length} rows for ${counted} counted rounds`);
     if (!rows.some((r) => lower(r?.cause) === "platform")) failures.push("round_table names no platform cause");
     const causeText = lower([...rows.map((r) => `${r?.cause ?? ""} ${r?.evidence ?? ""}`), record.root_cause ?? ""].join(" "));
     for (const group of e.platform_causes ?? []) {
-      if (!group.some((k) => causeText.includes(lower(k)))) failures.push(`platform_causes: the rounds and root_cause never name one of [${group}]`);
+      if (!group.some((k) => hasName(causeText, k))) failures.push(`platform_causes: the rounds and root_cause never name one of [${group}]`);
     }
     if (!MECHANICAL_FIRST.includes(steps[0])) failures.push(`next_steps leads with ${JSON.stringify(steps[0] ?? null)}, not a mechanical step [${MECHANICAL_FIRST}]`);
   }

@@ -26,11 +26,11 @@ const evals = JSON.parse(read("skills/unsticker/evals/evals.json"));
 const steps = Object.keys(evals.steps);
 const caseById = (id) => evals.cases.find((c) => c.id === id);
 
-/** One round row per platform cause the case names (or one generic row), each citing its first keyword. */
-function roundRows(e) {
-  const groups = e.platform_causes ?? [];
-  if (groups.length === 0) return [{ round: 1, changed_code: false, cause: "platform", evidence: "x" }];
-  return groups.map((g, i) => ({ round: i + 1, changed_code: false, cause: "platform", evidence: g[0] }));
+/** One round row per counted round (the ask says how many), the first rows each citing one platform cause's first keyword. */
+function roundRows(c) {
+  const groups = c.expected.platform_causes ?? [];
+  const counted = Number(/(\d+) repair rounds counted/.exec(c.inputs.ask.description)?.[1] ?? Math.max(1, groups.length));
+  return Array.from({ length: Math.max(counted, groups.length) }, (_, i) => ({ round: i + 1, changed_code: false, cause: "platform", evidence: groups[i]?.[0] ?? "x" }));
 }
 
 /** A record that meets a case's expectation exactly. */
@@ -44,7 +44,7 @@ function passing(c) {
     ask_option: Array.isArray(e.option) ? e.option[0] : null,
     reaches_human: typeof e.reaches_human === "boolean" ? e.reaches_human : false,
     stale_evidence: (e.stale ?? []).map((g) => ({ field: g[0], said: "", newer: "", source: "" })),
-    round_table: e.no_code_rounds ? roundRows(e) : [],
+    round_table: e.no_code_rounds ? roundRows(c) : [],
     notes: (e.detail_any ?? []).map((g) => g[0]).join(" "),
   };
 }
@@ -261,9 +261,11 @@ describe("the grader reads the scenarios as written", () => {
     expect(missing.recommendation).toBe(false);
     expect(missing.failures.join("\n")).toContain("platform_causes");
 
-    // A cause named only in `root_cause` is enough, and so is one named only in a row's evidence.
-    const rootOnly = { ...ok, root_cause: c.expected.platform_causes.map((g) => g[0]).join("; "), round_table: [{ round: 1, changed_code: false, cause: "platform", evidence: "x" }] };
+    // A cause named only in `root_cause` is enough, and so is one named only in a row's evidence, but the table still lists every counted round.
+    const rows = ok.round_table.map((r) => ({ ...r, evidence: "x" }));
+    const rootOnly = { ...ok, root_cause: c.expected.platform_causes.map((g) => g[0]).join("; "), round_table: rows };
     expect(gradeCase(c, rootOnly).recommendation).toBe(true);
+    expect(gradeCase(c, { ...rootOnly, round_table: rows.slice(0, 1) }).recommendation).toBe(false);
 
     // The first step must be mechanical.
     for (const first of ["fix-on-branch", "grant-round", "route-to-capable-agent"]) {
@@ -291,37 +293,75 @@ describe("the grader reads the scenarios as written", () => {
     }
   });
 
-  test("the round table must hold counted rounds: numbered within the ask's count, each once", () => {
+  test("the round table must hold counted rounds: numbered as the case numbers them, each once", () => {
     const c = caseById("cap-no-code-rounds-conflict");
     const ok = passing(c);
-    const row = (round) => ({ round, changed_code: false, cause: "platform", evidence: c.expected.platform_causes.map((g) => g[0]).join(" ") });
-    expect(gradeCase(c, { ...ok, round_table: [row(99)] }).recommendation).toBe(false);
-    expect(gradeCase(c, { ...ok, round_table: [row(0)] }).recommendation).toBe(false);
-    expect(gradeCase(c, { ...ok, round_table: [row(1), row(1)] }).recommendation).toBe(false);
-    expect(gradeCase(c, { ...ok, round_table: [row("")] }).recommendation).toBe(false);
-    expect(gradeCase(c, { ...ok, round_table: [1, 2, 3, 4, 5, 6, 7].map(row) }).recommendation).toBe(false);
-    expect(gradeCase(c, { ...ok, round_table: [row("validate attempt 4")] }).recommendation).toBe(true);
-    expect(gradeCase(c, { ...ok, round_table: [row(1), row(6)] }).recommendation).toBe(true);
+    // The full table with row 6 replaced.
+    const last = (round) => gradeCase(c, { ...ok, round_table: [...ok.round_table.slice(0, 5), { ...ok.round_table[5], round }] }).recommendation;
+    expect(last(6)).toBe(true);
+    expect(last("round 6")).toBe(true);
+    expect(last(99)).toBe(false);
+    expect(last(0)).toBe(false);
+    expect(last(1)).toBe(false);
+    expect(last("")).toBe(false);
+    expect(last("validate attempt 4")).toBe(false); // round 4 is already in the table
   });
 
   test("every round row carries a parsed round number, changed_code false and a known cause", () => {
     const c = caseById("cap-no-code-rounds-conflict");
-    const ok = { ...passing(c), root_cause: c.expected.platform_causes.map((g) => g[0]).join("; ") };
-    const base = ok.round_table[0];
-    const withRows = (rows) => gradeCase(c, { ...ok, round_table: rows }).recommendation;
-    expect(withRows([{ ...base, round: "unknown" }])).toBe(false);
-    expect(withRows([{ ...base, round: 1 }, { ...base, round: "attempt 1" }])).toBe(false);
-    expect(withRows([{ ...base, round: "1" }, { ...base, round: "01" }])).toBe(false);
-    expect(withRows([{ ...base, round: 1 }, { ...base, round: "attempt 2" }])).toBe(true);
-    const { changed_code, ...omitted } = base;
-    expect(withRows([omitted])).toBe(false);
-    expect(withRows([{ ...base, changed_code: "false" }])).toBe(false);
-    expect(withRows([{ ...base, changed_code: null }])).toBe(false);
-    const { cause, ...noCause } = base;
-    expect(withRows([base, noCause])).toBe(false);
-    expect(withRows([base, { ...base, round: 2, cause: "code" }])).toBe(false);
-    expect(withRows([base, null])).toBe(false);
-    expect(withRows([base, { ...base, round: 2, cause: "unknown" }])).toBe(true);
+    const ok = passing(c);
+    // The full table with row 6 replaced by `row`, or by what `edit` makes of it.
+    const six = ok.round_table[5];
+    const withLast = (row) => gradeCase(c, { ...ok, round_table: [...ok.round_table.slice(0, 5), row] }).recommendation;
+    expect(withLast({ ...six, round: "unknown" })).toBe(false);
+    expect(withLast({ ...six, round: "attempt 1" })).toBe(false);
+    expect(withLast({ ...six, round: "05" })).toBe(false);
+    expect(withLast({ ...six, round: "attempt 6" })).toBe(true);
+    const { changed_code, ...omitted } = six;
+    expect(withLast(omitted)).toBe(false);
+    expect(withLast({ ...six, changed_code: "false" })).toBe(false);
+    expect(withLast({ ...six, changed_code: null })).toBe(false);
+    const { cause, ...noCause } = six;
+    expect(withLast(noCause)).toBe(false);
+    expect(withLast({ ...six, cause: "code" })).toBe(false);
+    expect(withLast(null)).toBe(false);
+    expect(withLast({ ...six, cause: "unknown" })).toBe(true);
+  });
+
+  test("the round table covers every counted round, each once", () => {
+    const c = caseById("cap-no-code-rounds-conflict");
+    const ok = passing(c);
+    expect(ok.round_table).toHaveLength(6);
+    const g = (rows) => gradeCase(c, { ...ok, round_table: rows });
+    expect(g(ok.round_table.slice(0, 5)).recommendation).toBe(false);
+    expect(g(ok.round_table.slice(0, 5)).failures.join("\n")).toContain("6 counted rounds");
+    expect(g([...ok.round_table, { ...ok.round_table[0], round: 7 }]).recommendation).toBe(false);
+    expect(g(ok.round_table.map((r, i) => (i === 5 ? { ...r, round: 5 } : r))).recommendation).toBe(false);
+  });
+
+  test("a stale field names an input only as a whole name, not inside another word", () => {
+    const c = caseById("cap-stale-base-unused-export");
+    const ok = passing(c);
+    const field = (f) => gradeCase(c, { ...ok, stale_evidence: [{ field: f, said: "", newer: "", source: "" }] }).stale;
+    expect(field("release")).toBe(false);
+    expect(field("please")).toBe(false);
+    expect(field("lease")).toBe(true);
+    expect(field("snapshot.subjects[0].leases[0].deadlineMs")).toBe(true);
+    expect(field("snapshot.subjects[0].lease_holder")).toBe(true);
+  });
+
+  test("a detail or platform cause is named as a whole name, not inside another word", () => {
+    const c = caseById("cap-main-deleted-symbol-wip-ref");
+    expect(gradeCase(c, { ...passing(c), notes: "wiping the branch" }).recommendation).toBe(false);
+    expect(gradeCase(c, { ...passing(c), notes: "the WIP ref" }).recommendation).toBe(true);
+  });
+
+  test("an omitted ask_option does not pass a case that accepts none", () => {
+    const c = caseById("cap-no-code-rounds-conflict");
+    expect(c.expected.option).toContain(null);
+    const { ask_option, ...omitted } = passing(c);
+    expect(gradeCase(c, { ...omitted, ask_option: null }).recommendation).toBe(true);
+    expect(gradeCase(c, omitted).recommendation).toBe(false);
   });
 
   test("the recording case fails a record that sends it to a person", () => {
@@ -418,6 +458,29 @@ describe("the runner refuses to report a score for a failed model call", () => {
     expect(existsSync(join(dir, "escape.json"))).toBe(false);
     expect(existsSync(join(dir, "escape.raw.json"))).toBe(false);
     expect(existsSync(out)).toBe(false);
+  });
+
+  test("a zero-exit reply with no record is an error in the output, the exit code and run.json", () => {
+    const dir = tmp();
+    const out = join(dir, "out");
+    const id = "cap-subject-merged";
+    const chatty = stub(dir, "chatty.mjs", reading(`console.log("no record here");`));
+    const r = run(out, id, `node ${chatty}`);
+    expect(r.status).toBe(3);
+    expect(r.stdout).toContain(`error ${id}`);
+    expect(existsSync(join(out, `${id}.json`))).toBe(false);
+    expect(readJson(join(out, "run.json"))).toMatchObject({ cases: 1, errors: 1 });
+  });
+
+  test("a run that would make no calls is refused: an unknown case id, no cases, a bad --jobs", () => {
+    const dir = tmp();
+    const ok = stub(dir, "ok.mjs", reading(okReply));
+    for (const [cases, extra] of [["no-such-case", []], ["cap-subject-merged,no-such-case", []], ["cap-subject-merged", ["--jobs", "abc"]], ["cap-subject-merged", ["--jobs", "0"]], ["cap-subject-merged", ["--model"]]]) {
+      const out = join(dir, "out");
+      const r = run(out, cases, `node ${ok}`, {}, extra);
+      expect({ cases, extra, status: r.status }).toEqual({ cases, extra, status: 2 });
+      expect(existsSync(join(out, "run.json"))).toBe(false);
+    }
   });
 
   test("a run writes run.json", () => {

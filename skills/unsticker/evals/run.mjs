@@ -30,7 +30,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 function opt(args, name, dflt) {
   const i = args.indexOf(name);
-  return i >= 0 ? args[i + 1] : dflt;
+  if (i < 0) return dflt;
+  if (args[i + 1] === undefined || args[i + 1].startsWith("--")) throw new Error(`${name} needs a value`);
+  return args[i + 1];
 }
 
 export function skillText(skillDir) {
@@ -129,6 +131,10 @@ async function main(argv) {
   const model = opt(args, "--model", "sonnet");
   const skillDir = opt(args, "--skill-dir", join(here, ".."));
   const jobs = Number(opt(args, "--jobs", "4"));
+  if (!Number.isInteger(jobs) || jobs < 1) {
+    console.log("--jobs must be a whole number of at least 1");
+    return 2;
+  }
   const withCheckout = args.includes("--with-checkout");
   const evals = JSON.parse(readFileSync(opt(args, "--evals", join(here, "evals.json")), "utf8"));
   const unsafe = evals.cases.filter((c) => !/^[\w-]+$/.test(String(c.id)));
@@ -138,6 +144,11 @@ async function main(argv) {
   }
   const only = opt(args, "--cases");
   const cases = only ? evals.cases.filter((c) => only.split(",").includes(c.id)) : evals.cases;
+  const unknown = only ? only.split(",").filter((id) => !evals.cases.some((c) => c.id === id)) : [];
+  if (unknown.length || cases.length === 0) {
+    console.log(`no such case: ${unknown.join(", ") || "(none selected)"}`);
+    return 2;
+  }
   mkdirSync(out, { recursive: true });
   const systemFile = join(out, "system-prompt.md");
   writeFileSync(systemFile, `You are running the \`unsticker\` skill. Its files follow.\n\n${skillText(skillDir)}`);
@@ -163,8 +174,9 @@ async function main(argv) {
       }
       if (typeof usd === "number") cost += usd;
       // A failed call is an error, never a record: a model that did not answer has not been measured.
-      const failure = reported ?? (res.code === 0 ? null : res.err.trim() || String(res.out).trim() || `the model command exited ${res.code}`);
+      let failure = reported ?? (res.code === 0 ? null : res.err.trim() || String(res.out).trim() || `the model command exited ${res.code}`);
       const record = failure === null ? extractRecord(reply) : null;
+      if (failure === null && record === null) failure = `the reply held no ask-triage record: ${String(reply).trim() || "(empty)"}`;
       writeFileSync(join(out, `${c.id}.raw.json`), JSON.stringify({ code: res.code, usd, reply, stderr: res.err.slice(0, 2000) }, null, 2));
       rmSync(join(out, `${c.id}.json`), { force: true });
       if (record) writeFileSync(join(out, `${c.id}.json`), JSON.stringify(record, null, 2));
@@ -172,7 +184,7 @@ async function main(argv) {
         errors++;
         console.log(`error ${c.id}: ${failure.replace(/\s+/g, " ").slice(0, 200)}`);
       } else {
-        console.log(`${record ? "ok  " : "none"} ${c.id}${usd != null ? ` $${usd.toFixed(3)}` : ""}`);
+        console.log(`ok   ${c.id}${usd != null ? ` $${usd.toFixed(3)}` : ""}`);
       }
     }
   }
@@ -184,4 +196,12 @@ async function main(argv) {
   return errors === 0 ? 0 : errors === calls ? 3 : 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv).then((code) => process.exit(code));
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main(process.argv).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.log(String(e?.message ?? e));
+      process.exit(2);
+    },
+  );
+}
