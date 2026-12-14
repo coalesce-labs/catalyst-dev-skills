@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { RULES } from "../scripts/check-public-prose.mjs";
-import { gradeCase, gradeAll, optionOf } from "../skills/unsticker/evals/grade.mjs";
+import { gradeCase, gradeAll, optionOf, roundsShown } from "../skills/unsticker/evals/grade.mjs";
 import { extractRecord, casePrompt, skillText } from "../skills/unsticker/evals/run.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -26,11 +26,11 @@ const evals = JSON.parse(read("skills/unsticker/evals/evals.json"));
 const steps = Object.keys(evals.steps);
 const caseById = (id) => evals.cases.find((c) => c.id === id);
 
-/** One round row per counted round (the ask says how many), the first rows each citing one platform cause's first keyword. */
+/** One round row per counted round the case's inputs show, the first rows each citing one platform cause's first keyword. */
 function roundRows(c) {
   const groups = c.expected.platform_causes ?? [];
-  const counted = Number(/(\d+) repair rounds counted/.exec(c.inputs.ask.description)?.[1] ?? Math.max(1, groups.length));
-  return Array.from({ length: Math.max(counted, groups.length) }, (_, i) => ({ round: i + 1, changed_code: false, cause: "platform", evidence: groups[i]?.[0] ?? "x" }));
+  const shown = roundsShown(c);
+  return shown.map((round, i) => ({ round, changed_code: false, cause: "platform", evidence: groups[i]?.[0] ?? "x" }));
 }
 
 /** A record that meets a case's expectation exactly. */
@@ -293,30 +293,30 @@ describe("the grader reads the scenarios as written", () => {
     }
   });
 
-  test("the round table must hold counted rounds: numbered as the case numbers them, each once", () => {
+  test("the round table must hold counted rounds: numbered as the inputs number them, each once", () => {
     const c = caseById("cap-no-code-rounds-conflict");
     const ok = passing(c);
-    // The full table with row 6 replaced.
-    const last = (round) => gradeCase(c, { ...ok, round_table: [...ok.round_table.slice(0, 5), { ...ok.round_table[5], round }] }).recommendation;
-    expect(last(6)).toBe(true);
-    expect(last("round 6")).toBe(true);
+    const n = ok.round_table.length;
+    // The full table with its last row replaced.
+    const last = (round) => gradeCase(c, { ...ok, round_table: [...ok.round_table.slice(0, n - 1), { ...ok.round_table[n - 1], round }] }).recommendation;
+    expect(last(n)).toBe(true);
+    expect(last(`round ${n}`)).toBe(true);
     expect(last(99)).toBe(false);
     expect(last(0)).toBe(false);
     expect(last(1)).toBe(false);
     expect(last("")).toBe(false);
-    expect(last("validate attempt 4")).toBe(false); // round 4 is already in the table
   });
 
   test("every round row carries a parsed round number, changed_code false and a known cause", () => {
     const c = caseById("cap-no-code-rounds-conflict");
     const ok = passing(c);
-    // The full table with row 6 replaced by `row`, or by what `edit` makes of it.
-    const six = ok.round_table[5];
-    const withLast = (row) => gradeCase(c, { ...ok, round_table: [...ok.round_table.slice(0, 5), row] }).recommendation;
+    const n = ok.round_table.length;
+    const six = ok.round_table[n - 1];
+    const withLast = (row) => gradeCase(c, { ...ok, round_table: [...ok.round_table.slice(0, n - 1), row] }).recommendation;
     expect(withLast({ ...six, round: "unknown" })).toBe(false);
     expect(withLast({ ...six, round: "attempt 1" })).toBe(false);
-    expect(withLast({ ...six, round: "05" })).toBe(false);
-    expect(withLast({ ...six, round: "attempt 6" })).toBe(true);
+    expect(withLast({ ...six, round: `0${n}` })).toBe(true);
+    expect(withLast({ ...six, round: `attempt ${n}` })).toBe(true);
     const { changed_code, ...omitted } = six;
     expect(withLast(omitted)).toBe(false);
     expect(withLast({ ...six, changed_code: "false" })).toBe(false);
@@ -328,15 +328,27 @@ describe("the grader reads the scenarios as written", () => {
     expect(withLast({ ...six, cause: "unknown" })).toBe(true);
   });
 
-  test("the round table covers every counted round, each once", () => {
+  test("the round table lists every round the inputs show, and only those", () => {
+    // Inputs that number the rounds 1 to 5 of 6 counted: all five are required, a sixth is refused.
     const c = caseById("cap-no-code-rounds-conflict");
+    expect(roundsShown(c)).toEqual([1, 2, 3, 4, 5]);
     const ok = passing(c);
-    expect(ok.round_table).toHaveLength(6);
     const g = (rows) => gradeCase(c, { ...ok, round_table: rows });
-    expect(g(ok.round_table.slice(0, 5)).recommendation).toBe(false);
-    expect(g(ok.round_table.slice(0, 5)).failures.join("\n")).toContain("6 counted rounds");
-    expect(g([...ok.round_table, { ...ok.round_table[0], round: 7 }]).recommendation).toBe(false);
-    expect(g(ok.round_table.map((r, i) => (i === 5 ? { ...r, round: 5 } : r))).recommendation).toBe(false);
+    expect(g(ok.round_table).recommendation).toBe(true);
+    expect(g(ok.round_table.slice(0, 4)).recommendation).toBe(false);
+    expect(g(ok.round_table.slice(0, 4)).failures.join("\n")).toContain("lacks round 5");
+    expect(g(ok.round_table.slice(0, 1)).recommendation).toBe(false);
+    expect(g([...ok.round_table, { ...ok.round_table[0], round: 6 }]).recommendation).toBe(false);
+
+    // Inputs that show only attempts 10 and 11 of 6 counted: exactly those two pass, a made-up round fails.
+    const r = caseById("cap-review-skipped-no-validate-record");
+    expect(roundsShown(r)).toEqual([10, 11]);
+    const okR = passing(r);
+    const h = (rows) => gradeCase(r, { ...okR, round_table: rows }).recommendation;
+    expect(h(okR.round_table)).toBe(true);
+    expect(h(okR.round_table.slice(0, 1))).toBe(false);
+    expect(h([...okR.round_table, { ...okR.round_table[0], round: 3 }])).toBe(false);
+    expect(h(okR.round_table.map((x, i) => (i === 1 ? { ...x, round: 12 } : x)))).toBe(false);
   });
 
   test("a stale field names an input only as a whole name, not inside another word", () => {

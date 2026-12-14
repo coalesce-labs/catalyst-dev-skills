@@ -72,6 +72,20 @@ export function optionOf(record) {
   return undefined;
 }
 
+/** The number of repair rounds the ask counts ("6 repair rounds counted"), or 0 when it says none. */
+const countedOf = (caseDef) => Number(/(\d+) repair rounds counted/.exec(caseDef.inputs?.ask?.description ?? "")?.[1] ?? 0);
+
+/**
+ * The counted rounds a case's inputs identify: the numbers of its "Remediate attempt N" comments or
+ * ledger entries, or 1..N when the inputs number none. A round-table row may name only these, and
+ * must name every one.
+ */
+export function roundsShown(caseDef) {
+  const found = new Set([...JSON.stringify(caseDef.inputs ?? {}).matchAll(/remediate attempt\W+(\d+)/gi)].map((m) => Number(m[1])));
+  const n = countedOf(caseDef);
+  return found.size ? [...found].sort((a, b) => a - b) : Array.from({ length: n }, (_, i) => i + 1);
+}
+
 /** gradeCase(caseDef, record) → { id, recommendation, stale, pass, failures[] } */
 export function gradeCase(caseDef, record) {
   const e = caseDef.expected;
@@ -108,21 +122,20 @@ export function gradeCase(caseDef, record) {
       if (r?.changed_code !== false) failures.push(`round_table row ${i + 1} does not say changed_code: false`);
       if (!["platform", "base", "unknown"].includes(lower(r?.cause))) failures.push(`round_table row ${i + 1} has cause ${JSON.stringify(r?.cause ?? null)}, not platform, base or unknown`);
     }
-    // Counted rounds: the ask says how many ("6 repair rounds counted"). Each row is one of them, once, and
-    // numbered as the case numbers them: 1 to that count, or an attempt number its comments or ledger carry.
-    const counted = Number(/(\d+) repair rounds counted/.exec(caseDef.inputs?.ask?.description ?? "")?.[1]);
-    const known = new Set(Array.from({ length: counted || 0 }, (_, i) => String(i + 1)));
-    for (const m of JSON.stringify(caseDef.inputs ?? {}).matchAll(/attempt\W+(\d+)/gi)) known.add(m[1]);
+    // Counted rounds: a record can show only the rounds the case's inputs identify. Every one of them is a
+    // row, once; no row names a round the inputs never show; and there are no more rows than the ask counts.
+    const counted = countedOf(caseDef);
+    const shown = roundsShown(caseDef);
     const seen = new Set();
     for (const r of rows) {
       // The round number is the first number in the row's label ("3", "attempt 3"); a label with none names no round.
       const n = /\d+/.exec(String(r?.round ?? ""))?.[0];
-      const num = n === undefined ? null : String(Number(n));
-      const ok = num !== null && !seen.has(num) && (!counted || known.has(num));
-      if (!ok) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a counted round of this ask, once`);
+      const num = n === undefined ? null : Number(n);
+      if (num === null || seen.has(num) || !shown.includes(num)) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a round the inputs show, once`);
       seen.add(num);
     }
-    if (counted && rows.length !== counted) failures.push(`round_table has ${rows.length} rows for ${counted} counted rounds`);
+    for (const n of shown) if (!seen.has(n)) failures.push(`round_table lacks round ${n}, which the inputs show`);
+    if (counted && rows.length > counted) failures.push(`round_table has ${rows.length} rows for ${counted} counted rounds`);
     if (!rows.some((r) => lower(r?.cause) === "platform")) failures.push("round_table names no platform cause");
     const causeText = lower([...rows.map((r) => `${r?.cause ?? ""} ${r?.evidence ?? ""}`), record.root_cause ?? ""].join(" "));
     for (const group of e.platform_causes ?? []) {
