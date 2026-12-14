@@ -281,6 +281,29 @@ describe("the grader reads the scenarios as written", () => {
     expect(gradeCase(r, { ...passing(r), next_steps: ["fix-on-branch", "rerun-validate"] }).recommendation).toBe(false);
   });
 
+  test("a bare `checks` field does not name the stale ask description", () => {
+    const c = caseById("cap-no-code-rounds-conflict");
+    const ok = passing(c);
+    const bare = gradeCase(c, { ...ok, stale_evidence: [{ field: "checks", said: "", newer: "", source: "" }] });
+    expect(bare.stale).toBe(false);
+    for (const field of ["ask description: 'still fails its checks'", "issues:ENG-9101 description: still fails its checks", "ask.description"]) {
+      expect(gradeCase(c, { ...ok, stale_evidence: [{ field, said: "", newer: "", source: "" }] }).stale).toBe(true);
+    }
+  });
+
+  test("the round table must hold counted rounds: numbered within the ask's count, each once", () => {
+    const c = caseById("cap-no-code-rounds-conflict");
+    const ok = passing(c);
+    const row = (round) => ({ round, changed_code: false, cause: "platform", evidence: c.expected.platform_causes.map((g) => g[0]).join(" ") });
+    expect(gradeCase(c, { ...ok, round_table: [row(99)] }).recommendation).toBe(false);
+    expect(gradeCase(c, { ...ok, round_table: [row(0)] }).recommendation).toBe(false);
+    expect(gradeCase(c, { ...ok, round_table: [row(1), row(1)] }).recommendation).toBe(false);
+    expect(gradeCase(c, { ...ok, round_table: [row("")] }).recommendation).toBe(false);
+    expect(gradeCase(c, { ...ok, round_table: [1, 2, 3, 4, 5, 6, 7].map(row) }).recommendation).toBe(false);
+    expect(gradeCase(c, { ...ok, round_table: [row("validate attempt 4")] }).recommendation).toBe(true);
+    expect(gradeCase(c, { ...ok, round_table: [row(1), row(6)] }).recommendation).toBe(true);
+  });
+
   test("the recording case fails a record that sends it to a person", () => {
     const c = caseById("recording-needed-agent-records");
     expect(c.expected.reaches_human).toBe(false);
@@ -353,6 +376,28 @@ describe("the runner refuses to report a score for a failed model call", () => {
     expect(readJson(join(out, `${good}.json`)).classification).toBe("mechanical");
     expect(r.stdout).toContain(`error ${bad}`);
     expect(readJson(join(out, "run.json"))).toMatchObject({ cases: 2, errors: 1 });
+  });
+
+  test("a relative --out still gives the model command a system prompt it can read", () => {
+    const dir = tmp();
+    const id = "cap-subject-merged";
+    const checking = stub(dir, "checking.mjs", `import {existsSync} from "node:fs";if(!existsSync(process.argv[2])){console.error("no system prompt at "+process.argv[2]);process.exit(4);}` + reading(okReply));
+    const r = spawnSync("node", [runMjs, "--out", "rel-out", "--cases", id], { cwd: dir, encoding: "utf8", env: { ...process.env, UNSTICKER_EVAL_CMD: `node ${checking}` } });
+    expect({ status: r.status, stdout: r.stdout }).toMatchObject({ status: 0 });
+    expect(existsSync(join(dir, "rel-out", `${id}.json`))).toBe(true);
+  });
+
+  test("a case id that is not a plain name is refused before anything is written", () => {
+    const dir = tmp();
+    const out = join(dir, "out");
+    const evalsFile = join(dir, "evals.json");
+    writeFileSync(evalsFile, JSON.stringify({ ...evals, cases: [{ ...caseById("cap-subject-merged"), id: "../escape" }] }));
+    const ok = stub(dir, "ok.mjs", reading(okReply));
+    const r = run(out, "../escape", `node ${ok}`, {}, ["--evals", evalsFile]);
+    expect(r.status).toBe(2);
+    expect(existsSync(join(dir, "escape.json"))).toBe(false);
+    expect(existsSync(join(dir, "escape.raw.json"))).toBe(false);
+    expect(existsSync(out)).toBe(false);
   });
 
   test("a run writes run.json", () => {

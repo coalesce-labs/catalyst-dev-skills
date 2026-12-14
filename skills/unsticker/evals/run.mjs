@@ -125,12 +125,17 @@ async function main(argv) {
     console.log("usage: node run.mjs --out <dir> [--cases id,id] [--model sonnet] [--skill-dir <dir>] [--with-checkout] [--jobs 4]");
     return args.includes("--help") ? 0 : 2;
   }
-  const out = opt(args, "--out");
+  const out = resolvePath(opt(args, "--out"));
   const model = opt(args, "--model", "sonnet");
   const skillDir = opt(args, "--skill-dir", join(here, ".."));
   const jobs = Number(opt(args, "--jobs", "4"));
   const withCheckout = args.includes("--with-checkout");
   const evals = JSON.parse(readFileSync(opt(args, "--evals", join(here, "evals.json")), "utf8"));
+  const unsafe = evals.cases.filter((c) => !/^[\w-]+$/.test(String(c.id)));
+  if (unsafe.length) {
+    console.log(`case ids must be plain names (letters, digits, - and _): ${unsafe.map((c) => JSON.stringify(c.id)).join(", ")}`);
+    return 2;
+  }
   const only = opt(args, "--cases");
   const cases = only ? evals.cases.filter((c) => only.split(",").includes(c.id)) : evals.cases;
   mkdirSync(out, { recursive: true });

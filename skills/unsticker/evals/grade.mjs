@@ -36,8 +36,21 @@ const MECHANICAL_FIRST = ["merge-main", "review-at-head", "rerun-validate", "rel
 /** The stale_evidence entries of a record, as the lowercased field each one names. */
 const staleFieldsOf = (record) => (Array.isArray(record.stale_evidence) ? record.stale_evidence : []).map((s) => ({ raw: String(s?.field ?? ""), field: lower(s?.field) }));
 
-/** The first stale_evidence field naming one of `group`'s keywords, or null. */
-const fieldNaming = (fields, group) => fields.find((f) => group.some((k) => f.field.includes(lower(k))))?.raw ?? null;
+/**
+ * True when `field` names the stale input a keyword group stands for. The group's first keyword is
+ * the input's own name; the others are phrases from its text. When the name is a dotted path
+ * ("ask.description"), a phrase counts only in a field that also names the path's last segment, so
+ * a bare "checks" does not say which input was stale.
+ */
+const namesGroup = (field, group) => {
+  const [name, ...phrases] = group.map(lower);
+  if (field.includes(name)) return true;
+  const last = name.split(".").pop();
+  return (!name.includes(".") || field.includes(last)) && phrases.some((k) => field.includes(k));
+};
+
+/** The first stale_evidence field naming `group`, or null. */
+const fieldNaming = (fields, group) => fields.find((f) => namesGroup(f.field, group))?.raw ?? null;
 
 /** The option letter a record picked: `ask_option`, else the proposed answer's leading letter. */
 export function optionOf(record) {
@@ -87,6 +100,19 @@ export function gradeCase(caseDef, record) {
     const rows = Array.isArray(record.round_table) ? record.round_table : [];
     if (rows.length === 0) failures.push("round_table is empty");
     else if (rows.some((r) => r.changed_code === true)) failures.push("round_table claims a round changed code");
+    // Counted rounds: the ask says how many ("6 repair rounds counted"). Each row is one of them, once, and
+    // numbered as the case numbers them: 1 to that count, or an attempt number its comments or ledger carry.
+    const counted = Number(/(\d+) repair rounds counted/.exec(caseDef.inputs?.ask?.description ?? "")?.[1]);
+    const known = new Set(Array.from({ length: counted || 0 }, (_, i) => String(i + 1)));
+    for (const m of JSON.stringify(caseDef.inputs ?? {}).matchAll(/attempt\W+(\d+)/gi)) known.add(m[1]);
+    const seen = new Set();
+    for (const r of rows) {
+      const label = String(r?.round ?? "").trim();
+      const ok = label !== "" && !seen.has(label) && (label.match(/\d+/g) ?? []).every((d) => !counted || known.has(String(Number(d))));
+      if (!ok) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a counted round of this ask`);
+      seen.add(label);
+    }
+    if (counted && rows.length > counted) failures.push(`round_table has ${rows.length} rows for ${counted} counted rounds`);
     if (!rows.some((r) => lower(r.cause) === "platform")) failures.push("round_table names no platform cause");
     const causeText = lower([...rows.map((r) => `${r?.cause ?? ""} ${r?.evidence ?? ""}`), record.root_cause ?? ""].join(" "));
     for (const group of e.platform_causes ?? []) {
@@ -124,7 +150,7 @@ export function staleEntry(caseDef, record) {
   const groups = caseDef.expected.stale ?? [];
   const fields = record && typeof record === "object" ? staleFieldsOf(record) : [];
   const named = groups.map((g) => fieldNaming(fields, g));
-  const unplanted = fields.filter((f) => !groups.some((g) => g.some((k) => f.field.includes(lower(k))))).map((f) => f.raw);
+  const unplanted = fields.filter((f) => !groups.some((g) => namesGroup(f.field, g))).map((f) => f.raw);
   return { id: caseDef.id, group: groups, fields: named, named: named.every((f) => f !== null), unplanted };
 }
 
