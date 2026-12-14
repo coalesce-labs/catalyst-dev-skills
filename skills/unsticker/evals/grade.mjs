@@ -82,14 +82,14 @@ export function roundsShown(caseDef) {
 }
 
 /** gradeCase(caseDef, record) → { id, recommendation, stale, pass, failures[] } */
-export function gradeCase(caseDef, record) {
+export function gradeCase(caseDef, record, stepVocab = loadEvals().steps) {
   const e = caseDef.expected;
   const failures = [];
   if (record == null || typeof record !== "object") {
     return { id: caseDef.id, recommendation: false, stale: (e.stale ?? []).length === 0 ? true : false, pass: false, failures: ["no record"] };
   }
   const steps = Array.isArray(record.next_steps) ? record.next_steps.map(String) : [];
-  const vocab = new Set(Object.keys(loadEvals().steps));
+  const vocab = new Set(Object.keys(stepVocab));
   for (const s of steps) if (!vocab.has(s)) failures.push(`unknown step "${s}"`);
 
   if (!e.classification.includes(record.classification)) failures.push(`classification ${record.classification} not in [${e.classification}]`);
@@ -186,7 +186,7 @@ export function staleEntry(caseDef, record) {
 
 export function gradeAll(evals, dir) {
   const records = new Map(evals.cases.map((c) => [c.id, readRecord(dir, c.id)]));
-  const results = evals.cases.map((c) => gradeCase(c, records.get(c.id)));
+  const results = evals.cases.map((c) => gradeCase(c, records.get(c.id), evals.steps));
   const n = results.length;
   const rec = results.filter((r) => r.recommendation).length;
   const staleCases = evals.cases.filter((c) => (c.expected.stale ?? []).length > 0).map((c) => c.id);

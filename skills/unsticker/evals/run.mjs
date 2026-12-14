@@ -87,17 +87,24 @@ export function extractRecord(text) {
     }
     return -1;
   };
+  // Walk every "{": a span that never closes, does not parse, or is not a record is skipped, and the walk goes on
+  // inside it, so a record nested in a wrapper is found. A record found ends its own span.
   let found = null;
   for (let start = s.indexOf("{"); start >= 0; ) {
     const end = close(start);
-    if (end < 0) break;
-    try {
-      const obj = JSON.parse(s.slice(start, end + 1));
-      if (obj && typeof obj === "object" && "classification" in obj) found = obj;
-      start = s.indexOf("{", end + 1);
-    } catch {
-      start = s.indexOf("{", start + 1);
+    let next = s.indexOf("{", start + 1);
+    if (end >= 0) {
+      try {
+        const obj = JSON.parse(s.slice(start, end + 1));
+        if (obj && typeof obj === "object" && "classification" in obj) {
+          found = obj;
+          next = s.indexOf("{", end + 1);
+        }
+      } catch {
+        /* not JSON: keep walking */
+      }
     }
+    start = next;
   }
   return found;
 }
@@ -138,9 +145,12 @@ async function main(argv) {
   }
   const withCheckout = args.includes("--with-checkout");
   const evals = JSON.parse(readFileSync(opt(args, "--evals", join(here, "evals.json")), "utf8"));
-  const unsafe = evals.cases.filter((c) => !/^[\w-]+$/.test(String(c.id)));
+  // Ids become file names in --out: plain names, none the runner writes itself, none twice.
+  const reserved = new Set(["run", "system-prompt"]);
+  const ids = evals.cases.map((c) => String(c.id));
+  const unsafe = evals.cases.filter((c, i) => !/^[\w-]+$/.test(String(c.id)) || reserved.has(String(c.id)) || ids.indexOf(String(c.id)) !== i);
   if (unsafe.length) {
-    console.log(`case ids must be plain names (letters, digits, - and _): ${unsafe.map((c) => JSON.stringify(c.id)).join(", ")}`);
+    console.log(`case ids must be unique plain names (letters, digits, - and _), not run or system-prompt: ${unsafe.map((c) => JSON.stringify(c.id)).join(", ")}`);
     return 2;
   }
   const only = opt(args, "--cases");

@@ -225,6 +225,15 @@ describe("the runner", () => {
     expect(extractRecord("no json here")).toBe(null);
   });
 
+  test("a record is found after an unmatched brace in the reply's text, and inside a wrapper object", () => {
+    const rec = '{"schema":"ask-triage/v1","classification":"mechanical","next_steps":["wait"]}';
+    expect(extractRecord(`Draft { incomplete\n${rec}`)?.classification).toBe("mechanical");
+    expect(extractRecord(`a } b { c\n\`\`\`json\n${rec}\n\`\`\``)?.next_steps).toEqual(["wait"]);
+    expect(extractRecord(`{ not json } and ${rec}`)?.classification).toBe("mechanical");
+    expect(extractRecord(`{"answer": ${rec}}`)?.classification).toBe("mechanical");
+    expect(extractRecord('Draft { incomplete, no record')).toBe(null);
+  });
+
   test("container mode leaves the checkout block out; checkout mode includes it", () => {
     const c = evals.cases.find((x) => x.inputs.checkout);
     expect(casePrompt(c, evals.steps, false)).not.toContain("## Checkout");
@@ -443,6 +452,21 @@ describe("the grader reads the scenarios as written", () => {
     expect(gradeCase(r, { ...passing(r), next_steps: ["accept", "review-at-head"] }).recommendation).toBe(true);
   });
 
+  test("steps are checked against the vocabulary of the evals file in use", () => {
+    const c = { ...caseById("cap-subject-merged"), expected: { ...caseById("cap-subject-merged").expected, steps_all: [["close-moot"]] } };
+    const rec = { ...passing(c), next_steps: ["close-moot", "page-the-owner"] };
+    expect(gradeCase(c, rec).failures.join("\n")).toContain('unknown step "page-the-owner"');
+    const custom = { ...evals.steps, "page-the-owner": "call the owner" };
+    expect(gradeCase(c, rec, custom).failures.join("\n")).not.toContain("unknown step");
+    const narrow = { "close-moot": "x" };
+    expect(gradeCase(c, { ...passing(c), next_steps: ["close-moot", "wait"] }, narrow).failures.join("\n")).toContain('unknown step "wait"');
+    // gradeAll takes the vocabulary from the file it is given
+    const dir = mkdtempSync(join(tmpdir(), "unsticker-vocab-"));
+    writeFileSync(join(dir, `${c.id}.json`), JSON.stringify(rec));
+    const g = gradeAll({ ...evals, steps: custom, cases: [c] }, dir);
+    expect(g.results[0].failures.join("\n")).not.toContain("unknown step");
+  });
+
   test("the recording case fails a record that sends it to a person", () => {
     const c = caseById("recording-needed-agent-records");
     expect(c.expected.reaches_human).toBe(false);
@@ -549,6 +573,19 @@ describe("the runner refuses to report a score for a failed model call", () => {
     expect(r.stdout).toContain(`error ${id}`);
     expect(existsSync(join(out, `${id}.json`))).toBe(false);
     expect(readJson(join(out, "run.json"))).toMatchObject({ cases: 1, errors: 1 });
+  });
+
+  test("a case id the runner writes under, or that repeats, is refused before any call", () => {
+    const dir = tmp();
+    const ok = stub(dir, "ok.mjs", reading(okReply));
+    for (const [i, ids] of [["run"], ["system-prompt"], ["x.raw"], ["dup", "dup"]].entries()) {
+      const out = join(dir, `out${i}`);
+      const evalsFile = join(dir, `evals${i}.json`);
+      writeFileSync(evalsFile, JSON.stringify({ ...evals, cases: ids.map((id) => ({ ...caseById("cap-subject-merged"), id })) }));
+      const r = run(out, ids[0], `node ${ok}`, {}, ["--evals", evalsFile]);
+      expect({ ids, status: r.status }).toEqual({ ids, status: 2 });
+      expect(existsSync(join(out, "run.json"))).toBe(false);
+    }
   });
 
   test("a run that would make no calls is refused: an unknown case id, no cases, a bad --jobs", () => {
