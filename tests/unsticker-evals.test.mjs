@@ -329,7 +329,7 @@ describe("the grader reads the scenarios as written", () => {
   });
 
   test("the round table lists every round the inputs show, and only those", () => {
-    // Inputs that number the rounds 1 to 5 of 6 counted: all five are required, a sixth is refused.
+    // Inputs that itemize rounds 1 to 5 of 6 counted: all five are required, a sixth is allowed.
     const c = caseById("cap-no-code-rounds-conflict");
     expect(roundsShown(c)).toEqual([1, 2, 3, 4, 5]);
     const ok = passing(c);
@@ -338,7 +338,10 @@ describe("the grader reads the scenarios as written", () => {
     expect(g(ok.round_table.slice(0, 4)).recommendation).toBe(false);
     expect(g(ok.round_table.slice(0, 4)).failures.join("\n")).toContain("lacks round 5");
     expect(g(ok.round_table.slice(0, 1)).recommendation).toBe(false);
-    expect(g([...ok.round_table, { ...ok.round_table[0], round: 6 }]).recommendation).toBe(false);
+    // Round 6 is counted by the ask but not itemized: allowed. A seventh row, or a number outside the case, is not.
+    expect(g([...ok.round_table, { ...ok.round_table[0], round: 6, evidence: "inferred, not itemized" }]).recommendation).toBe(true);
+    expect(g([...ok.round_table, { ...ok.round_table[0], round: 7 }]).recommendation).toBe(false);
+    expect(g([...ok.round_table, { ...ok.round_table[0], round: 99 }]).recommendation).toBe(false);
 
     // Inputs that show only attempts 10 and 11 of 6 counted: exactly those two pass, a made-up round fails.
     const r = caseById("cap-review-skipped-no-validate-record");
@@ -347,8 +350,9 @@ describe("the grader reads the scenarios as written", () => {
     const h = (rows) => gradeCase(r, { ...okR, round_table: rows }).recommendation;
     expect(h(okR.round_table)).toBe(true);
     expect(h(okR.round_table.slice(0, 1))).toBe(false);
-    expect(h([...okR.round_table, { ...okR.round_table[0], round: 3 }])).toBe(false);
+    expect(h([...okR.round_table, { ...okR.round_table[0], round: 99 }])).toBe(false);
     expect(h(okR.round_table.map((x, i) => (i === 1 ? { ...x, round: 12 } : x)))).toBe(false);
+    expect(h([...okR.round_table, { ...okR.round_table[0], round: 3 }])).toBe(true); // counted by the ask, not itemized
   });
 
   test("a stale field names an input only as a whole name, not inside another word", () => {

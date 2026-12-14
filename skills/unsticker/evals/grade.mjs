@@ -122,16 +122,19 @@ export function gradeCase(caseDef, record) {
       if (r?.changed_code !== false) failures.push(`round_table row ${i + 1} does not say changed_code: false`);
       if (!["platform", "base", "unknown"].includes(lower(r?.cause))) failures.push(`round_table row ${i + 1} has cause ${JSON.stringify(r?.cause ?? null)}, not platform, base or unknown`);
     }
-    // Counted rounds: a record can show only the rounds the case's inputs identify. Every one of them is a
-    // row, once; no row names a round the inputs never show; and there are no more rows than the ask counts.
+    // Counted rounds: every round the inputs show is a row, once; a row's number is one the case numbers its
+    // rounds by; and there are no more rows than the ask counts.
     const counted = countedOf(caseDef);
     const shown = roundsShown(caseDef);
+    // A row may also be a counted round the inputs do not itemize: 1..N, or any attempt number the inputs carry.
+    const allowed = new Set([...shown, ...Array.from({ length: counted }, (_, i) => i + 1)]);
+    for (const m of JSON.stringify(caseDef.inputs ?? {}).matchAll(/attempt\W+(\d+)/gi)) allowed.add(Number(m[1]));
     const seen = new Set();
     for (const r of rows) {
       // The round number is the first number in the row's label ("3", "attempt 3"); a label with none names no round.
       const n = /\d+/.exec(String(r?.round ?? ""))?.[0];
       const num = n === undefined ? null : Number(n);
-      if (num === null || seen.has(num) || !shown.includes(num)) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a round the inputs show, once`);
+      if (num === null || seen.has(num) || !allowed.has(num)) failures.push(`round_table row ${JSON.stringify(r?.round ?? null)} is not a round this case numbers, once`);
       seen.add(num);
     }
     for (const n of shown) if (!seen.has(n)) failures.push(`round_table lacks round ${n}, which the inputs show`);
