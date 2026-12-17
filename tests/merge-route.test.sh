@@ -46,6 +46,10 @@ case "$*" in
 esac
 STUB
 chmod +x "$TMP/bin/gh"
+# A stub catalyst that always fails, so the merge block takes its gh polling fallback even where a
+# real catalyst CLI is on PATH (a Catalyst cloud container has one; GitHub CI does not).
+printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/bin/catalyst"
+chmod +x "$TMP/bin/catalyst"
 
 make_repo() { # make_repo <dir> <with-queue: yes|no>
   mkdir -p "$1"
