@@ -82,32 +82,63 @@ export function roundsShown(caseDef) {
   return found.size ? [...found].sort((a, b) => a - b) : Array.from({ length: n }, (_, i) => i + 1);
 }
 
-/** Words that make a sentence of `chosen_action` a mention, not a decision: a negation, a condition, or the ask's own default firing. */
-const NOT_A_DECISION = /\b(not|no|never|cannot|can't|don't|doesn't|won't|without|rather than|instead of|avoid\w*|skip\w*|unless|if|until|before|default\w*|auto-?execut\w+|fires?|would|could|might|may|whether|than|prevent\w*)\b/;
-/** The sentences of `chosen_action` that affirmatively state what to do. */
-const decisionsOf = (record) => String(record?.chosen_action ?? "").toLowerCase().split(/[.;!?\n]+|:\s/).map((c) => c.trim()).filter((c) => c && !NOT_A_DECISION.test(c));
-/** What follows a refusal word in each sentence of `chosen_action`: "do not merge main" refuses "merge main"; "merge main rather than re-plan" refuses only "re-plan". */
-const refusalsOf = (record) => String(record?.chosen_action ?? "").toLowerCase().split(/[.;!?\n]+|:\s/).flatMap((c) => { const m = /\b(do not|don't|never|skip|without|no need to|instead of|rather than)\b/.exec(c); return m ? [c.slice(m.index + m[0].length)] : []; });
-/** A step's id as prose: "merge-main" is "merge main", "rerun-validate" is "rerun validate" or "re-run validate". */
-const stepProse = (step) => new RegExp(`(?<![a-z0-9])${step.replace(/^re/, "re-?").replace(/-/g, "[- ]")}`);
+/** A negation, comparison or default marker. In `chosen_action`, a step or person named after one of these in the same clause is a mention, not a decision. */
+const MENTION_MARK = /\b(not|no|never|cannot|can't|don't|doesn't|won't|without|avoid\w*|skip\w*|prevent\w*|unwanted|default\w*|auto-?execut\w+|fires?|whether|than|nothing|neither|nor)\b/;
+/** Conjunctions that open a clause the record only mentions (a reason, a condition, a contrast); the conditional ones also cover the rest of their sentence. */
+const OPENERS = "because|since|as|so|but|while|whereas|although|unless|if|until|when|whether|before|rather than|instead of";
+const CONDITIONAL = /^(if|unless|until|when|whether|before|while)\b/;
+const REFUSAL = /\b(do not|don't|never|skip|without|no need to|instead of|rather than)\b/;
 
 /**
- * Where `chosen_action` contradicts the record's own structured answer: it affirmatively sends the
- * ask to a person when `reaches_human` is false, takes a step the case forbids, or refuses a step
- * the case expects. A negated, conditional or default-describing mention ("not re-plan", "so the
- * default re-plan never fires") is not a decision and never counts.
+ * The clauses of `chosen_action`, parenthesised text dropped, split at sentence ends, commas, semicolons, colons and the
+ * opening conjunctions above. `mention` is true for a clause that opens with one of them, or that
+ * follows a conditional clause in its sentence. Each clause is judged on its own.
+ */
+function clausesOf(record) {
+  const text = String(record?.chosen_action ?? "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/\bby hand\b/g, " ");
+  const out = [];
+  for (const sentence of text.split(/[.!?\n]+/)) {
+    let conditional = false;
+    for (const part of sentence.split(new RegExp(`[,;]|:\\s|\\b(?=(?:${OPENERS})\\b)`))) {
+      const clause = part.trim();
+      if (!clause) continue;
+      if (CONDITIONAL.test(clause)) conditional = true;
+      out.push({ clause, conditional, mention: conditional || new RegExp(`^(?:${OPENERS})\\b`).test(clause) });
+    }
+  }
+  return out;
+}
+/** True when `re` matches in `clause` and the clause carries no mention mark. */
+const affirms = (clause, re) => re.test(clause) && !MENTION_MARK.test(clause);
+/** A step's id as prose: "merge-main" is "merge main", "rerun-validate" is "rerun validate" or "re-run validate"; "re-plan" also reads "re-planning". */
+const stepProse = (step) => new RegExp(`(?<![a-z0-9])${step.replace(/^re/, "re-?").replace(/-/g, "[- ]")}(?:n?ing|n?ed|s)?(?![a-z])`);
+/** A person as the recipient ("send it to a human", "hand it to someone") or the actor ("a person must decide"). Names and roles other than these words are not caught. */
+const PERSON = String.raw`(?:humans?|persons?|people|someone|somebody|maintainers?|owners?)`;
+const TO_A_PERSON = new RegExp(String.raw`\b(?:send|route|escalat\w*|hand|pass|forward|assign|defer|refer|give|leave|ask)\b[^]*\b(?:humans?|persons?|people|someone|somebody|maintainers?)\b`);
+const PERSON_ACTS = new RegExp(String.raw`\b${PERSON}\b[^]*\b(?:must|should|needs? to|has to|have to|to decide|decides?|to re-?plan)\b`);
+
+/**
+ * Where `chosen_action` contradicts the record's own structured answer, read clause by clause: a
+ * clause that affirmatively sends the ask to a person when `reaches_human` is false, takes a step
+ * the case forbids, or refuses a step the case expects (the step named after a refusal word in its
+ * own clause). A mention is no decision: a negated, compared, conditional, contrasted or default
+ * clause, and any parenthesised text. It does not catch a contradiction worded without these words
+ * (a person named rather than called one, a step described rather than named), or a step named
+ * after an unmarked "but" clause that the record presents as its reason.
  */
 function statedActionContradictions(e, record) {
   const out = [];
-  const decided = decisionsOf(record);
-  if (record.reaches_human === false && decided.some((c) => /\b(send|route|escalat\w*|hand)\b[^]*\b(human|person|people)\b/.test(c) && !/\bby hand\b/.test(c))) {
+  const clauses = clausesOf(record);
+  const decided = clauses.filter((c) => !c.mention).map((c) => c.clause);
+  if (record.reaches_human === false && decided.some((c) => affirms(c, TO_A_PERSON) || affirms(c, PERSON_ACTS))) {
     out.push("chosen_action sends the ask to a person, but reaches_human is false");
   }
   for (const s of e.steps_none ?? []) {
-    if (decided.some((c) => stepProse(s).test(c))) out.push(`chosen_action takes the forbidden step "${s}"`);
+    if (decided.some((c) => affirms(c, stepProse(s)))) out.push(`chosen_action takes the forbidden step "${s}"`);
   }
+  const refused = clauses.filter((c) => !c.conditional).flatMap(({ clause }) => { const m = REFUSAL.exec(clause); return m ? [clause.slice(m.index + m[0].length)] : []; });
   for (const s of (e.steps_all ?? []).flat()) {
-    if (refusalsOf(record).some((c) => stepProse(s).test(c))) out.push(`chosen_action refuses the expected step "${s}"`);
+    if (refused.some((c) => stepProse(s).test(c))) out.push(`chosen_action refuses the expected step "${s}"`);
   }
   return out;
 }

@@ -245,6 +245,33 @@ describe("the grader reads the action a record states", () => {
     }
   });
 
+  test("each reviewer phrasing that routes to a person or takes a forbidden step fails, reason clause or not", () => {
+    for (const text of [
+      "Send this ask to a human to re-plan, because no agent can fix the conflict.",
+      "A human must re-plan this; merging main does not help.",
+      "A person should decide whether to re-plan.",
+      "Hand it to someone and let them re-plan it.",
+    ]) {
+      expect(withAction(conflict, text).recommendation).toBe(false);
+    }
+  });
+
+  test("real correct phrasings from the runs pass: conditionals, comparisons, parentheses, reasons", () => {
+    for (const text of [
+      "Let validate attempt 3 run at 0017eeee with no code change and answer the ask with a DECIDED line naming that. If validate raises real findings, re-triage them: a grant-round or fix-on-branch is then owed, since the repair-round hold still blocks remediate.",
+      "Wait for validate attempt 4 at 0012ffff. If it fails, re-triage on the new failure; a cap hit again would then be a real human or re-plan question.",
+      "Answer the ask with B and close it. Re-plan must not fire by default.",
+      "Merge main and push rather than re-plan.",
+      "Merge main instead of re-planning.",
+      "Rerun validate without a re-plan.",
+      "Merge main rather than send it to a person.",
+      "Hand the two fixes to the owning seat, then close the ask with the evidence.",
+      "Merge main, since a person only has to watch the result.",
+    ]) {
+      expect(withAction(noop, text).failures).toEqual([]);
+    }
+  });
+
   test("a record with no chosen_action is graded on its structured answer alone", () => {
     expect(gradeCase(noop, passing(noop), evals.steps).recommendation).toBe(true);
   });
