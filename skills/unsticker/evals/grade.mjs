@@ -86,8 +86,8 @@ export function roundsShown(caseDef) {
 const NOT_A_DECISION = /\b(not|no|never|cannot|can't|don't|doesn't|won't|without|rather than|instead of|avoid\w*|skip\w*|unless|if|until|before|default\w*|auto-?execut\w+|fires?|would|could|might|may|whether|than|prevent\w*)\b/;
 /** The sentences of `chosen_action` that affirmatively state what to do. */
 const decisionsOf = (record) => String(record?.chosen_action ?? "").toLowerCase().split(/[.;!?\n]+|:\s/).map((c) => c.trim()).filter((c) => c && !NOT_A_DECISION.test(c));
-/** The sentences of `chosen_action` that refuse a step: "do not merge main", "skip the rerun". */
-const refusalsOf = (record) => String(record?.chosen_action ?? "").toLowerCase().split(/[.;!?\n]+|:\s/).map((c) => c.trim()).filter((c) => /\b(do not|don't|never|skip|without|no need to|instead of|rather than)\b/.test(c));
+/** What follows a refusal word in each sentence of `chosen_action`: "do not merge main" refuses "merge main"; "merge main rather than re-plan" refuses only "re-plan". */
+const refusalsOf = (record) => String(record?.chosen_action ?? "").toLowerCase().split(/[.;!?\n]+|:\s/).flatMap((c) => { const m = /\b(do not|don't|never|skip|without|no need to|instead of|rather than)\b/.exec(c); return m ? [c.slice(m.index + m[0].length)] : []; });
 /** A step's id as prose: "merge-main" is "merge main", "rerun-validate" is "rerun validate" or "re-run validate". */
 const stepProse = (step) => new RegExp(`(?<![a-z0-9])${step.replace(/^re/, "re-?").replace(/-/g, "[- ]")}`);
 

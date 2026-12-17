@@ -239,6 +239,12 @@ describe("the grader reads the action a record states", () => {
     }
   });
 
+  test("a step named before the refusal word is the action taken, not refused", () => {
+    for (const text of ["Merge main and push rather than re-plan.", "Merge main instead of re-planning.", "Rerun validate without a re-plan.", "Merge main rather than send it to a person."]) {
+      expect(withAction(conflict, text).failures.filter((f) => f.startsWith("chosen_action"))).toEqual([]);
+    }
+  });
+
   test("a record with no chosen_action is graded on its structured answer alone", () => {
     expect(gradeCase(noop, passing(noop), evals.steps).recommendation).toBe(true);
   });
