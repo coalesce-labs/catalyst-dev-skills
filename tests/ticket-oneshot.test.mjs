@@ -5,6 +5,9 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const skill = resolve(import.meta.dir, "../skills/ticket-oneshot");
+// A phase container sets CATALYST_PHASE, which would make every child below a runner call.
+// The children start without it; a test that wants a runner passes RUNNER.
+const { CATALYST_PHASE: _inheritedPhase, ...baseEnv } = process.env;
 const folders = [];
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "ticket-oneshot-"));
@@ -18,7 +21,7 @@ function fixture() {
 function run(name, args, f, extraEnv = {}) {
   return spawnSync("node", [join(skill, "scripts", name), ...args], {
     cwd: f.root,
-    env: { ...process.env, CATALYST_TICKET: "CTC-1234", CATALYST_ARTIFACT_DIR: f.artifacts, CATALYST_REPOSITORY: "catalyst-cloud", ...extraEnv },
+    env: { ...baseEnv, CATALYST_TICKET: "CTC-1234", CATALYST_ARTIFACT_DIR: f.artifacts, CATALYST_REPOSITORY: "catalyst-cloud", ...extraEnv },
     encoding: "utf8",
   });
 }
@@ -201,7 +204,7 @@ test("wait deadline is normalized to the CTC-5742 UTC wire format", () => {
 });
 test("a scoped package name is a valid handoff repository and is checked before completion", () => {
   const f = fixture();
-  const env = { ...process.env, CATALYST_TICKET: "CTC-1234", CATALYST_ARTIFACT_DIR: f.artifacts };
+  const env = { ...baseEnv, CATALYST_TICKET: "CTC-1234", CATALYST_ARTIFACT_DIR: f.artifacts };
   delete env.CATALYST_REPOSITORY;
   const stage = (...args) => spawnSync("node", [join(skill, "scripts", "stage"), ...args], { cwd: f.root, env, encoding: "utf8" });
   writeFileSync(join(f.artifacts, "research.md"), doc("research"));
@@ -305,7 +308,7 @@ test("local resume refuses a handoff from another repository", () => {
   expect(run("stage", ["wait", "answer", "--key", "CTC-9999", "--deadline", "2026-10-13T06:00:00Z"], f).status).toBe(0);
   const foreign = spawnSync("node", [join(skill, "scripts", "stage"), "next", "--resume"], {
     cwd: f.root,
-    env: { ...process.env, CATALYST_TICKET: "CTC-1234", CATALYST_ARTIFACT_DIR: f.artifacts, CATALYST_REPOSITORY: "other-repo" },
+    env: { ...baseEnv, CATALYST_TICKET: "CTC-1234", CATALYST_ARTIFACT_DIR: f.artifacts, CATALYST_REPOSITORY: "other-repo" },
     encoding: "utf8",
   });
   expect(foreign.status).not.toBe(0);
@@ -422,7 +425,7 @@ test("thoughts search limits repository scope in a shared pool", () => {
 function runAs(ticket, name, args, f) {
   return spawnSync("node", [join(skill, "scripts", name), ...args], {
     cwd: f.root,
-    env: { ...process.env, CATALYST_TICKET: ticket, CATALYST_ARTIFACT_DIR: f.artifacts, CATALYST_REPOSITORY: "catalyst-cloud" },
+    env: { ...baseEnv, CATALYST_TICKET: ticket, CATALYST_ARTIFACT_DIR: f.artifacts, CATALYST_REPOSITORY: "catalyst-cloud" },
     encoding: "utf8",
   });
 }
