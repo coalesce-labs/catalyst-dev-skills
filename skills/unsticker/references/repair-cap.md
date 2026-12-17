@@ -27,7 +27,7 @@ One row per counted round you can see, from the subject's outcome comments ("Rem
   - `code`: a finding in the branch's own diff.
   - `unknown`: the inputs do not say.
 
-Done when every counted round has a row. When most rounds changed no code, the cap measured the platform, not the work: say so in `root_cause` and name the platform causes.
+Done when every counted round has a row. When most rounds changed no code, the cap measured the platform, not the work: say so in `root_cause` and name the platform causes. Name each cause by the failure's own words, the class and the reason the ledger or comment gives (what the refusal said broke), never by a paraphrase of its effect such as "a wording problem". A failure the ledger records between rounds, with no remediate comment of its own, is a cause too: name it in `root_cause` even when it has no row.
 
 ## 3. Check where validate stands
 
