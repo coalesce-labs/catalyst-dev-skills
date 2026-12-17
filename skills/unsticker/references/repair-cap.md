@@ -55,7 +55,8 @@ Take the first row that fits. A ticket can need two steps (merge main, then a sm
 
 - `ask_option` is the listed letter the steps amount to. B covers any change made on the branch outside a repair round, by an agent or a person: "a human fixes it by hand" is the generator's wording, not a requirement for a person. When no listed option fits, `ask_option` is null and the answer is a `DECIDED:` line naming the steps.
 - The class follows the step, not the option list. When the evidence fixes the step and the step is mechanical (a main merge, a named small fix, a rerun, a wait), the class is `mechanical`, even though the ask offers a choice.
-- `reaches_human` is false when an agent can carry every step. It is true only when a step needs something no agent holds: an approval on the always-escalate list, a credential, a product call. Then name that one step.
+- A measured limit settles the choice. When a round's outcome comment records that an external constraint (a provider or platform refusal) blocks the requirement, and the rest of the work passes, no plan or hand fix can beat it, so re-plan and fix-on-branch are wrong. Take `accept` (C) and name the follow-up that carries the limit. The class is `decidable`: accepting is reversible, the follow-up keeps the gap on record, and the evidence picks the option. Do not answer null or `human-step` because the gap touches the ticket's headline: the follow-up is what keeps it open.
+- `reaches_human` is false when an agent can carry every step. `accept` and `rerun-validate` are levers an agent pulls, so a `decidable` record whose steps are only levers does not reach a person; the person may overrule it later, which is not a step. It is true only when a step needs something no agent holds: an approval on the always-escalate list, a credential, a product call. Then name that one step.
 
 ## 6. Check every input for staleness
 
