@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
+import { caseIdProblem } from "./case-ids.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -146,11 +147,9 @@ async function main(argv) {
   const withCheckout = args.includes("--with-checkout");
   const evals = JSON.parse(readFileSync(opt(args, "--evals", join(here, "evals.json")), "utf8"));
   // Ids become file names in --out: plain names, none the runner writes itself, none twice.
-  const reserved = new Set(["run", "system-prompt"]);
-  const ids = evals.cases.map((c) => String(c.id));
-  const unsafe = evals.cases.filter((c, i) => !/^[\w-]+$/.test(String(c.id)) || reserved.has(String(c.id)) || ids.indexOf(String(c.id)) !== i);
-  if (unsafe.length) {
-    console.log(`case ids must be unique plain names (letters, digits, - and _), not run or system-prompt: ${unsafe.map((c) => JSON.stringify(c.id)).join(", ")}`);
+  const idProblem = caseIdProblem(evals.cases);
+  if (idProblem) {
+    console.log(idProblem);
     return 2;
   }
   const only = opt(args, "--cases");

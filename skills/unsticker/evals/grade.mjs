@@ -21,6 +21,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { caseIdProblem } from "./case-ids.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -220,6 +221,8 @@ function main(argv) {
   const evalsFile = opt("--evals", join(here, "evals.json"));
   if (!existsSync(evalsFile)) return usage(`evals file not found: ${evalsFile}`);
   const evals = loadEvals(evalsFile);
+  const idProblem = caseIdProblem(evals.cases);
+  if (idProblem) return usage(idProblem);
   const g = gradeAll(evals, dir);
   if (args.includes("--json")) {
     console.log(JSON.stringify(g, null, 2));

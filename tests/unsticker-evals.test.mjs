@@ -216,6 +216,22 @@ describe("grade.mjs refuses bad arguments before grading", () => {
     }
     expect(grade(dir, "--bar", "0.5").status).toBe(1);
   });
+
+  test("a case id that is not a plain name, is reserved or repeats exits 2 and reads no file outside the records directory", () => {
+    const base = mkdtempSync(join(tmpdir(), "unsticker-ids-"));
+    const records = join(base, "records");
+    mkdirSync(records);
+    const c = caseById("cap-subject-merged");
+    writeFileSync(join(base, "outside.json"), JSON.stringify(passing(c)));
+    for (const ids of [["../outside"], ["run"], ["system-prompt"], ["x.raw"], ["dup", "dup"]]) {
+      const evalsFile = join(base, "evals.json");
+      writeFileSync(evalsFile, JSON.stringify({ ...evals, cases: ids.map((id) => ({ ...c, id })) }));
+      const r = grade(records, "--evals", evalsFile);
+      expect({ ids, status: r.status }).toEqual({ ids, status: 2 });
+      expect(r.stdout).toContain("usage:");
+      expect(r.stdout).not.toContain("recommendation:");
+    }
+  });
 });
 
 describe("the runner", () => {
