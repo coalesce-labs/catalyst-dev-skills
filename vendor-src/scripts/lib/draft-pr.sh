@@ -14,7 +14,9 @@
 #                                   .github/workflows/ file (CTL-1119)
 #   draft_pr_ensure BASE TICKET   — ensure a draft PR exists; echoes NUM<TAB>URL<TAB>ISDRAFT
 #   draft_pr_promote              — promote current branch's PR from draft to ready
-#   draft_pr_enabled              — read .catalyst/config.json knob (default true)
+#   draft_pr_stack_change_number  — on a Mergify stack, print the open PR number of the change
+#                                   at HEAD; rc=8 when it cannot tell
+#   draft_pr_enabled              — read the catalyst.toml draft knob (default true)
 #
 # Reserved return codes:
 #   3 — draft_pr_push_verify: push rejected for missing 'workflow' OAuth scope and no
@@ -27,10 +29,18 @@
 #       into a push_denied_no_permission escalation.
 #   6 — draft_pr_push_verify: push rejected on a stack-managed branch (commits carry a
 #       Mergify Change-Id trailer). Nothing was replayed or pushed; the seat resyncs its
-#       stack with `mergify stack sync` + `mergify stack push`. (CTC-5513)
+#       stack with `mergify stack sync` + `mergify stack push
+#       --keep-pull-request-title-and-body`. The push updates every pull request in the
+#       stack whose commit moved, so the option is always passed: it keeps the title and
+#       description of each one that exists and still creates a new one from its commit.
+#       (CTC-5513)
 #   7 — draft_pr_push_verify: the remote branch moved and replaying the unpublished
 #       commits onto its tip conflicted. Nothing was pushed; the rebase is left in
 #       progress so the seat can resolve it. (CTC-5513)
+#   8 — draft_pr_stack_change_number: HEAD is a stack change and neither the stack's own
+#       list nor the remote could say whether it already has a pull request. Nothing was
+#       created; the caller stops before creating a second one and runs the lookup again.
+#       (CTC-11407)
 
 _draft_pr_warn() {
   printf 'draft-pr: %s\n' "$*" >&2
@@ -49,6 +59,20 @@ _DRAFT_PR_SAFETY_GATE_RC=4
 _DRAFT_PR_PERMISSION_RC=5
 _DRAFT_PR_STACK_RC=6
 _DRAFT_PR_REPLAY_CONFLICT_RC=7
+_DRAFT_PR_LOOKUP_RC=8
+
+# catalyst.toml is the only repository settings file (CTC-10759); lib/catalyst-toml.sh reads it.
+# shellcheck source=catalyst-toml.sh
+_draft_pr_source_toml() {
+  local source_path
+  if [[ -n "${ZSH_VERSION:-}" ]]; then
+    eval 'source_path="${(%):-%x}"'
+  else
+    source_path="${BASH_SOURCE[0]:-$0}"
+  fi
+  # shellcheck source=/dev/null
+  source "$(cd "$(dirname "$source_path")" 2>/dev/null && pwd)/catalyst-toml.sh"
+}
 
 _draft_pr_config_str() {
   local file="$1" selector="$2" raw
@@ -65,7 +89,8 @@ _draft_pr_layer2_config_path() {
   [[ -n "$common" ]] || return 1
   root="$(cd "$(dirname "$common")" 2>/dev/null && pwd)" || root=""
   [[ -n "$root" ]] || return 1
-  project_key="$(_draft_pr_config_str "${root}/.catalyst/config.json" '.catalyst.projectKey // .projectKey')" || project_key=""
+  _draft_pr_source_toml 2>/dev/null || return 1
+  project_key="$(catalyst_toml_project_key "${root}/.catalyst/catalyst.toml")" || project_key=""
   [[ -n "$project_key" ]] || return 1
   local source_path
   if [[ -n "${ZSH_VERSION:-}" ]]; then
@@ -85,20 +110,12 @@ _draft_pr_layer2_config_path() {
 }
 
 _draft_pr_push_remote() {
-  local candidate="" l2 common root
+  local candidate="" l2
   [[ -n "${CATALYST_PUSH_REMOTE:-}" ]] && candidate="$CATALYST_PUSH_REMOTE"
   if [[ -z "$candidate" ]]; then
     l2="$(_draft_pr_layer2_config_path 2>/dev/null)" || l2=""
     [[ -z "$l2" ]] || candidate="$(_draft_pr_config_str "$l2" '.catalyst.pr.pushRemote')" || candidate=""
   fi
-  if [[ -z "$candidate" ]]; then
-    common="$(git rev-parse --git-common-dir 2>/dev/null)" || common=""
-    if [[ -n "$common" ]]; then
-      root="$(cd "$(dirname "$common")" 2>/dev/null && pwd)" || root=""
-      [[ -z "$root" ]] || candidate="$(_draft_pr_config_str "${root}/.catalyst/config.json" '.catalyst.pr.pushRemote')" || candidate=""
-    fi
-  fi
-  [[ -n "$candidate" ]] || candidate="$(_draft_pr_config_str "${CATALYST_CONFIG_PATH:-.catalyst/config.json}" '.catalyst.pr.pushRemote')" || candidate=""
   if [[ -z "$candidate" ]]; then
     local upstream
     upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" || upstream=""
@@ -468,7 +485,7 @@ _draft_pr_replay_unpublished() {
   # A Mergify stack is owned by `mergify stack push`: the local stack is authoritative,
   # so never replay it onto the remote tip and never force it.
   if git log --format='%(trailers:key=Change-Id,valueonly)' "${tip}..HEAD" 2>/dev/null | grep -q .; then
-    _draft_pr_warn "branch moved: ${remote}/${branch} is now ${tip}, and this is a stack-managed branch (Mergify Change-Id trailers). Nothing was replayed or pushed. The local stack is authoritative: resync it with \`mergify stack sync\`, then \`mergify stack push\`."
+    _draft_pr_warn "branch moved: ${remote}/${branch} is now ${tip}, and this is a stack-managed branch (Mergify Change-Id trailers). Nothing was replayed or pushed. The local stack is authoritative: resync it with \`mergify stack sync\`, then \`mergify stack push --keep-pull-request-title-and-body\`. The push updates every pull request in the stack whose commit moved: with the option each existing one keeps its title and description and a new one is still created from its commit, while a plain stack push replaces them with the commit messages."
     return "$_DRAFT_PR_STACK_RC"
   fi
   published="$(git merge-base HEAD "$tip" 2>/dev/null)" || published=""
@@ -554,20 +571,104 @@ draft_pr_head_oid() {
   return 1
 }
 
-# draft_pr_enabled — read .catalyst/config.json knob. Returns "true" (default) or "false".
-# Fail-open to "true" when jq or the config file are absent.
-# NOTE: cannot use jq's `// true` default — jq's alternative operator treats `false` as
-# falsy, so `false // true` → `true`. Read the raw string and test it directly.
-draft_pr_enabled() {
-  local config_path="${CATALYST_CONFIG_PATH:-.catalyst/config.json}"
-  local raw
-  raw="$(_draft_pr_config_str "$config_path" '.catalyst.orchestration.draftPr.enabled')" || raw=""
-  if [[ -n "$raw" ]]; then
-    if [[ "$raw" == "false" ]]; then
-      printf 'false\n'
-    else
-      printf 'true\n'
+# _draft_pr_open_number NUMBER — print NUMBER when that pull request is open, nothing when it is
+# closed or merged. Returns 8 when its state cannot be read.
+_draft_pr_open_number() {
+  local state
+  if ! state="$(gh pr view "$1" --json state -q '.state' 2>/dev/null)"; then
+    _draft_pr_warn "pull request lookup: could not read the state of #${1}. No pull request was created; run the lookup again."
+    return "$_DRAFT_PR_LOOKUP_RC"
+  fi
+  [[ "$state" == "OPEN" ]] && printf '%s\n' "$1"
+  return 0
+}
+
+# draft_pr_stack_change_number — on a Mergify stack, print the number of the open pull request for
+# the change at HEAD.
+#
+# A stack pull request's head is the stack tool's own branch
+# (stack/<user>/<branch>/<slug>--<change id>), and the local branch is never pushed under its own
+# name, so a lookup by branch name finds nothing. The lookup here is keyed on HEAD's Change-Id, so
+# a lower change's pull request is never returned for the change on top of it.
+#
+#   prints a number, returns 0 — this change has an open pull request
+#   prints nothing, returns 0  — HEAD carries no Change-Id trailer, so the caller does what it did
+#                                before; or the stack answered and this change has no open one
+#   prints nothing, returns 8  — HEAD is a stack change and nothing could say, or the remote shows
+#                                two different open pull requests for it. The caller stops before
+#                                it creates another one.
+#
+# The stack's own list is asked first. It has answered only when it holds exactly one entry for
+# this change. When it is unavailable or malformed, the remote is asked for the stack tool's
+# branch, which ends in "--" and the first eight characters of the Change-Id. (CTC-11407)
+draft_pr_stack_change_number() {
+  local change_id list entry num id8 remote heads stack_branch stack_branches found
+  change_id="$(git log -1 --format='%(trailers:key=Change-Id,valueonly)' HEAD 2>/dev/null | tr -d '[:space:]')" || change_id=""
+  [[ -n "$change_id" ]] || return 0
+  if ! command -v gh >/dev/null 2>&1; then
+    _draft_pr_warn "pull request lookup: gh unavailable on a stack-managed change. No pull request was created; run the lookup again."
+    return "$_DRAFT_PR_LOOKUP_RC"
+  fi
+
+  if command -v mergify >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    list="$(mergify stack list --json 2>/dev/null)" || list=""
+    entry="$(printf '%s' "$list" | jq -c --arg id "$change_id" '[.entries[] | select(.change_id == $id)] | if length == 1 then .[0] else empty end' 2>/dev/null)" || entry=""
+    if [[ -n "$entry" ]]; then
+      num="$(printf '%s' "$entry" | jq -r '.pull_number // empty' 2>/dev/null)" || num=""
+      case "$num" in
+        '') return 0 ;;
+        *[!0-9]*) ;;
+        *)
+          _draft_pr_open_number "$num"
+          return $?
+          ;;
+      esac
     fi
+  fi
+
+  id8="$(printf '%s' "${change_id#I}" | cut -c1-8)"
+  remote="$(_draft_pr_push_remote 2>/dev/null)" || remote="origin"
+  if ! heads="$(git ls-remote --heads "$remote" "*--${id8}" 2>/dev/null)"; then
+    _draft_pr_warn "pull request lookup: this is a stack-managed change, and neither \`mergify stack list\` nor ${remote} could say whether it already has a pull request. No pull request was created; run the lookup again."
+    return "$_DRAFT_PR_LOOKUP_RC"
+  fi
+  [[ -n "$heads" ]] || return 0
+  # More than one remote branch can end in this change's suffix, for example when the same change
+  # was pushed from two local branch names. Every one is asked before the lookup reports that
+  # there is no pull request, and two different open ones are not chosen between.
+  stack_branches="$(printf '%s\n' "$heads" | sed 's#^.*refs/heads/##')"
+  found=""
+  while IFS= read -r stack_branch; do
+    [[ -n "$stack_branch" ]] || continue
+    if ! num="$(gh pr list --head "$stack_branch" --state open --json number -q '.[0].number // empty' 2>/dev/null)"; then
+      _draft_pr_warn "pull request lookup: could not list pull requests for ${stack_branch}. No pull request was created; run the lookup again."
+      return "$_DRAFT_PR_LOOKUP_RC"
+    fi
+    case "$num" in
+      '' | *[!0-9]*) continue ;;
+    esac
+    if [[ -n "$found" && "$found" != "$num" ]]; then
+      _draft_pr_warn "pull request lookup: this change has two open pull requests, #${found} and #${num}. No pull request was created; close the one that is not wanted and run the lookup again."
+      return "$_DRAFT_PR_LOOKUP_RC"
+    fi
+    found="$num"
+  done <<<"$stack_branches"
+  [[ -n "$found" ]] && printf '%s\n' "$found"
+  return 0
+}
+
+# draft_pr_enabled — the catalyst.toml draft knob, `[pull_requests] draft_until_validated`.
+# Prints "true" (default) or "false". An absent file, table or key is "true", so a checkout with
+# no catalyst.toml still opens drafts. CATALYST_TOML_PATH names the file to read instead of the
+# nearest `.catalyst/catalyst.toml` above the working directory.
+draft_pr_enabled() {
+  local toml raw
+  _draft_pr_source_toml 2>/dev/null || { printf 'true\n'; return 0; }
+  toml="${CATALYST_TOML_PATH:-}"
+  [[ -n "$toml" ]] || toml="$(catalyst_toml_find 2>/dev/null)" || toml=""
+  raw="$(catalyst_toml_get "$toml" pull_requests draft_until_validated 2>/dev/null)" || raw=""
+  if [[ "$raw" == "false" ]]; then
+    printf 'false\n'
   else
     printf 'true\n'
   fi
