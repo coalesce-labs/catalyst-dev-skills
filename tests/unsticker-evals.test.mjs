@@ -9,7 +9,7 @@
 // expectation passes, and each kind of wrong answer fails.
 
 import { describe, test, expect } from "bun:test";
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, existsSync, readdirSync, symlinkSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -215,6 +215,28 @@ describe("grade.mjs refuses bad arguments before grading", () => {
       expect({ args, status: grade(...args).status }).toEqual({ args, status: 2 });
     }
     expect(grade(dir, "--bar", "0.5").status).toBe(1);
+  });
+
+  test("a record that is a symlink, or that resolves outside the records directory, is a refused record and is not read", () => {
+    const base = mkdtempSync(join(tmpdir(), "unsticker-links-"));
+    const records = join(base, "records");
+    mkdirSync(records);
+    const c = caseById("cap-subject-merged");
+    writeFileSync(join(base, "outside.json"), JSON.stringify(passing(c)));
+    symlinkSync(join(base, "outside.json"), join(records, `${c.id}.json`));
+    const evalsFile = join(base, "evals.json");
+    writeFileSync(evalsFile, JSON.stringify({ ...evals, cases: [c] }));
+    const r = grade(records, "--evals", evalsFile);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("FAIL  cap-subject-merged");
+    expect(r.stdout).toContain("symlink");
+    expect(r.stdout).toContain("recommendation: 0/1");
+    // A records directory that is itself a link to somewhere else is fine: only files that resolve outside it are refused.
+    const real = join(base, "real");
+    mkdirSync(real);
+    writeFileSync(join(real, `${c.id}.json`), JSON.stringify(passing(c)));
+    symlinkSync(real, join(base, "linked"));
+    expect(grade(join(base, "linked"), "--evals", evalsFile).stdout).toContain("recommendation: 1/1");
   });
 
   test("a case id that is not a plain name, is reserved or repeats exits 2 and reads no file outside the records directory", () => {
@@ -577,6 +599,25 @@ describe("the runner refuses to report a score for a failed model call", () => {
     expect(existsSync(join(dir, "escape.json"))).toBe(false);
     expect(existsSync(join(dir, "escape.raw.json"))).toBe(false);
     expect(existsSync(out)).toBe(false);
+  });
+
+  test("a symlink already in --out is replaced, never followed: nothing outside is written", () => {
+    const dir = tmp();
+    const out = join(dir, "out");
+    const id = "cap-subject-merged";
+    mkdirSync(out);
+    const names = [`${id}.json`, `${id}.raw.json`, "run.json", "system-prompt.md"];
+    for (const n of names) {
+      writeFileSync(join(dir, `target-${n}`), "untouched");
+      symlinkSync(join(dir, `target-${n}`), join(out, n));
+    }
+    const ok = stub(dir, "ok.mjs", reading(okReply));
+    expect(run(out, id, `node ${ok}`).status).toBe(0);
+    for (const n of names) {
+      expect({ n, text: readFileSync(join(dir, `target-${n}`), "utf8") }).toEqual({ n, text: "untouched" });
+      expect(lstatSync(join(out, n)).isSymbolicLink()).toBe(false);
+    }
+    expect(readJson(join(out, "run.json"))).toMatchObject({ cases: 1, errors: 0 });
   });
 
   test("a zero-exit reply with no record is an error in the output, the exit code and run.json", () => {

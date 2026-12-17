@@ -164,6 +164,8 @@ async function main(argv) {
   for (const c of evals.cases) for (const f of [`${c.id}.json`, `${c.id}.raw.json`]) rmSync(join(out, f), { force: true });
   rmSync(join(out, "run.json"), { force: true });
   const systemFile = join(out, "system-prompt.md");
+  // A link already at a path this run writes is removed, never followed.
+  rmSync(systemFile, { force: true });
   writeFileSync(systemFile, `You are running the \`unsticker\` skill. Its files follow.\n\n${skillText(skillDir)}`);
 
   let cost = 0;
@@ -190,6 +192,7 @@ async function main(argv) {
       let failure = reported ?? (res.code === 0 ? null : res.err.trim() || String(res.out).trim() || `the model command exited ${res.code}`);
       const record = failure === null ? extractRecord(reply) : null;
       if (failure === null && record === null) failure = `the reply held no ask-triage record: ${String(reply).trim() || "(empty)"}`;
+      rmSync(join(out, `${c.id}.raw.json`), { force: true });
       writeFileSync(join(out, `${c.id}.raw.json`), JSON.stringify({ code: res.code, usd, reply, stderr: res.err.slice(0, 2000) }, null, 2));
       rmSync(join(out, `${c.id}.json`), { force: true });
       if (record) writeFileSync(join(out, `${c.id}.json`), JSON.stringify(record, null, 2));
@@ -204,6 +207,7 @@ async function main(argv) {
   await Promise.all(Array.from({ length: Math.max(1, jobs) }, worker));
   const skillSha256 = createHash("sha256").update(skillText(skillDir)).digest("hex");
   const meta = { model, skillDir: resolvePath(skillDir), skillSha256, cases: calls, errors, costUsd: Number(cost.toFixed(6)) };
+  rmSync(join(out, "run.json"), { force: true });
   writeFileSync(join(out, "run.json"), JSON.stringify(meta, null, 2));
   console.log(`\n${calls} calls on ${model}, ${errors} failed, reported cost $${cost.toFixed(2)}`);
   return errors === 0 ? 0 : errors === calls ? 3 : 1;

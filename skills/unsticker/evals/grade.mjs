@@ -18,8 +18,8 @@
 // each one, and any stale entries the record added that the case did not plant (reported, never
 // penalized).
 
-import { readFileSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { readFileSync, existsSync, lstatSync, realpathSync } from "node:fs";
+import { join, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { caseIdProblem } from "./case-ids.mjs";
 
@@ -162,9 +162,21 @@ export function gradeCase(caseDef, record, stepVocab = loadEvals().steps) {
   return { id: caseDef.id, recommendation, stale, pass: recommendation && stale, failures: [...failures, ...staleMisses] };
 }
 
+/** Why the record file for `id` in `dir` is refused: a symlink, or a real path outside the records directory. Null when it is fine or absent. */
+export function recordRefusal(dir, id) {
+  const file = join(dir, `${id}.json`);
+  try {
+    if (lstatSync(file).isSymbolicLink()) return `record ${id}.json is a symlink; refused, counted as a missing record`;
+    if (!realpathSync(file).startsWith(realpathSync(dir) + sep)) return `record ${id}.json resolves outside the records directory; refused, counted as a missing record`;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function readRecord(dir, id) {
   const file = join(dir, `${id}.json`);
-  if (!existsSync(file)) return null;
+  if (recordRefusal(dir, id) !== null || !existsSync(file)) return null;
   try {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch {
@@ -187,7 +199,11 @@ export function staleEntry(caseDef, record) {
 
 export function gradeAll(evals, dir) {
   const records = new Map(evals.cases.map((c) => [c.id, readRecord(dir, c.id)]));
-  const results = evals.cases.map((c) => gradeCase(c, records.get(c.id), evals.steps));
+  const results = evals.cases.map((c) => {
+    const r = gradeCase(c, records.get(c.id), evals.steps);
+    const refused = recordRefusal(dir, c.id);
+    return refused === null ? r : { ...r, failures: [refused, ...r.failures.filter((f) => f !== "no record")] };
+  });
   const n = results.length;
   const rec = results.filter((r) => r.recommendation).length;
   const staleCases = evals.cases.filter((c) => (c.expected.stale ?? []).length > 0).map((c) => c.id);
