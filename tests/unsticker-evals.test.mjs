@@ -205,6 +205,45 @@ describe("the grader", () => {
   });
 });
 
+describe("the grader reads the action a record states", () => {
+  const conflict = caseById("cap-no-code-rounds-conflict");
+  const noop = caseById("cap-noop-round-validate-queued");
+  const withAction = (c, chosen_action) => gradeCase(c, { ...passing(c), chosen_action }, evals.steps);
+
+  test("a stated action that sends the ask to a person against reaches_human false fails the recommendation", () => {
+    const r = withAction(conflict, "Send this ask to a human to re-plan; do not merge main or rerun validate.");
+    expect(r.recommendation).toBe(false);
+    expect(r.failures.join("\n")).toContain("sends the ask to a person");
+    expect(r.failures.join("\n")).toContain('takes the forbidden step "re-plan"');
+    expect(r.failures.join("\n")).toContain('refuses the expected step "merge-main"');
+  });
+
+  test("an action that affirmatively takes a forbidden step fails, and one that refuses the expected step fails", () => {
+    expect(withAction(noop, "Rewind the ticket to re-plan.").recommendation).toBe(false);
+    expect(withAction(noop, "Do not rerun validate; wait for the owner.").recommendation).toBe(false);
+  });
+
+  test("real phrasings that mention a forbidden step while rejecting or describing it still pass", () => {
+    for (const text of [
+      "Answer the ask as B with a note, so the default re-plan does not fire. Nothing was changed in this run.",
+      "Close it before the default fires so the auto-executed re-plan cannot rewind a merged ticket.",
+      "Close or answer before the default (A, re-plan) auto-executes at 2030-03-18T23:14Z.",
+      "Grant one more repair round at head 0021cccc. No re-plan.",
+      "Do not let the default A (re-plan) auto-execute. If the retry fails on code, fix on the branch with the named finding.",
+      "If it fails fundamentally, the ask is a real re-plan/accept choice for a person.",
+      "If validate fails on a real in-diff finding, re-triage then; a grant-round or small fix-on-branch is likelier than a re-plan.",
+      "Answering before the default fires on 2030-03-21T05:22:00Z prevents the unwanted re-plan.",
+      "If the round fails on the provider again, route it to the platform owner.",
+    ]) {
+      expect(withAction(noop, text).failures).toEqual([]);
+    }
+  });
+
+  test("a record with no chosen_action is graded on its structured answer alone", () => {
+    expect(gradeCase(noop, passing(noop), evals.steps).recommendation).toBe(true);
+  });
+});
+
 describe("grade.mjs refuses bad arguments before grading", () => {
   const gradeCli = fileURLToPath(new URL("../skills/unsticker/evals/grade.mjs", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "unsticker-args-"));

@@ -82,6 +82,36 @@ export function roundsShown(caseDef) {
   return found.size ? [...found].sort((a, b) => a - b) : Array.from({ length: n }, (_, i) => i + 1);
 }
 
+/** Words that make a sentence of `chosen_action` a mention, not a decision: a negation, a condition, or the ask's own default firing. */
+const NOT_A_DECISION = /\b(not|no|never|cannot|can't|don't|doesn't|won't|without|rather than|instead of|avoid\w*|skip\w*|unless|if|until|before|default\w*|auto-?execut\w+|fires?|would|could|might|may|whether|than|prevent\w*)\b/;
+/** The sentences of `chosen_action` that affirmatively state what to do. */
+const decisionsOf = (record) => String(record?.chosen_action ?? "").toLowerCase().split(/[.;!?\n]+|:\s/).map((c) => c.trim()).filter((c) => c && !NOT_A_DECISION.test(c));
+/** The sentences of `chosen_action` that refuse a step: "do not merge main", "skip the rerun". */
+const refusalsOf = (record) => String(record?.chosen_action ?? "").toLowerCase().split(/[.;!?\n]+|:\s/).map((c) => c.trim()).filter((c) => /\b(do not|don't|never|skip|without|no need to|instead of|rather than)\b/.test(c));
+/** A step's id as prose: "merge-main" is "merge main", "rerun-validate" is "rerun validate" or "re-run validate". */
+const stepProse = (step) => new RegExp(`(?<![a-z0-9])${step.replace(/^re/, "re-?").replace(/-/g, "[- ]")}`);
+
+/**
+ * Where `chosen_action` contradicts the record's own structured answer: it affirmatively sends the
+ * ask to a person when `reaches_human` is false, takes a step the case forbids, or refuses a step
+ * the case expects. A negated, conditional or default-describing mention ("not re-plan", "so the
+ * default re-plan never fires") is not a decision and never counts.
+ */
+function statedActionContradictions(e, record) {
+  const out = [];
+  const decided = decisionsOf(record);
+  if (record.reaches_human === false && decided.some((c) => /\b(send|route|escalat\w*|hand)\b[^]*\b(human|person|people)\b/.test(c) && !/\bby hand\b/.test(c))) {
+    out.push("chosen_action sends the ask to a person, but reaches_human is false");
+  }
+  for (const s of e.steps_none ?? []) {
+    if (decided.some((c) => stepProse(s).test(c))) out.push(`chosen_action takes the forbidden step "${s}"`);
+  }
+  for (const s of (e.steps_all ?? []).flat()) {
+    if (refusalsOf(record).some((c) => stepProse(s).test(c))) out.push(`chosen_action refuses the expected step "${s}"`);
+  }
+  return out;
+}
+
 /** gradeCase(caseDef, record) → { id, recommendation, stale, pass, failures[] } */
 export function gradeCase(caseDef, record, stepVocab = loadEvals().steps) {
   const e = caseDef.expected;
@@ -151,6 +181,7 @@ export function gradeCase(caseDef, record, stepVocab = loadEvals().steps) {
     }
     if (!MECHANICAL_FIRST.includes(steps[0])) failures.push(`next_steps leads with ${JSON.stringify(steps[0] ?? null)}, not a mechanical step [${MECHANICAL_FIRST}]`);
   }
+  failures.push(...statedActionContradictions(e, record));
   const recommendation = failures.length === 0;
 
   const staleFields = staleFieldsOf(record);
